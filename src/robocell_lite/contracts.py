@@ -1,4 +1,4 @@
-"""Version 1 simulation records. See docs/contracts.md for units and ordering."""
+"""Version 1 records. See docs/contracts.md for units and ordering."""
 
 from dataclasses import dataclass
 from typing import Literal, Protocol, final
@@ -161,8 +161,13 @@ class Action:
 class Controller(Protocol):
     """External decision policy operating on delivered observations."""
 
-    def reset(self) -> None: ...
-    def step(self, observation: Observation) -> Command | Action: ...
+    def reset(self) -> None:
+        """Clear controller state before a new trial."""
+        ...
+
+    def step(self, observation: Observation) -> Command | Action:
+        """Choose the next command from a delivered observation."""
+        ...
 
 
 @final

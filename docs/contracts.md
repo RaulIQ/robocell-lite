@@ -1,8 +1,10 @@
 # Simulation contracts, version 1
 
 The standard-library records in [contracts.py](../src/robocell_lite/contracts.py)
-define the boundary between the simulator, controller and evaluator. The proposed
-runner accepts any Python object implementing the `Controller` protocol.
+define the boundary between the simulator, controller and evaluator.
+The runner accepts any Python object implementing the `Controller` protocol.
+See [v1 compatibility](eo-compatibility.md) for the public field names,
+record identity and strict audit results.
 
 ```python
 controller.reset()
