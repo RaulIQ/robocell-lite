@@ -73,7 +73,7 @@ decoder and includes only deliveries through the given time.
 
 ## Run the RoboCell policy
 
-Use the companion RoboCell branch 299. Point `ROBOCELL` to its root, then
+Use the companion RoboCell branch 313. Point `ROBOCELL` to its root, then
 run from this Lite checkout in the development environment.
 
 ```sh
