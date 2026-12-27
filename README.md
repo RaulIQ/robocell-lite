@@ -1,10 +1,19 @@
 # RoboCell Lite
 
 RoboCell Lite is a general-purpose, headless 2D environment for studying
-mobile robotics algorithms. Like Gymnasium, it lets you reset a simulated
-world, take actions and compare outcomes under controlled conditions. Lite
-has its own Python API and runs independently of Gymnasium, RoboCell, ROS 2,
-Nav2, RTAB-Map, MuJoCo and Docker.
+mobile robotics algorithms. Use [Gymnasium Recovery-v0](docs/recovery.md) to run a
+headless target recovery experiment with a velocity controller.
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -e '.[gym]'
+python examples/recovery.py robocell_lite.environment:RoboCellLite-Recovery-v0
+```
+
+The same client runs on RoboCell by changing the environment ID. Lite needs
+no ROS 2, Nav2, RTAB-Map, MuJoCo, Docker or display server. The existing
+Python v1 interface, predictors and replay tools work without Gymnasium.
 
 The first example asks how a robot can predict a moving target's trajectory
 and find it again after losing sight of it.
@@ -60,7 +69,7 @@ velocity. The target either keeps moving or stops while hidden. Inspect
 [offline viewer](docs/viewer.md) can show the hidden stop to the evaluator.
 Keep this truth layer away from predictors.
 
-## Python interface
+## Python v1 interface
 
 The stable [version 1 contract](docs/contracts.md) separates controller inputs
 from evaluator evidence. An external controller implements `reset()` and

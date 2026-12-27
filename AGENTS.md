@@ -45,3 +45,13 @@ adapters outside Lite. Avoid copying production algorithms into the simulator.
 5. Search for duplicates before filing a separate reproducible defect.
    Prioritize issues that affect correctness or experiment validity. Defer
    unrelated tooling, cosmetic changes and speculative refactoring.
+
+## Recovery-v0
+
+Keep [Recovery-v0](docs/recovery.md) the default experiment entry point.
+Only `src/robocell_lite/environment.py` may import Gymnasium in the package.
+Limit that file to registration, spaces, standard API signatures and delegation.
+Put validation, simulation, perception, scoring and termination in audited
+modules. Never add another EO exclusion. Run the full audit, the interface
+checks in CONTRIBUTING.md and the shared contract tests before review.
+Keep the optional install independent of ROS, Docker, MuJoCo and a display.

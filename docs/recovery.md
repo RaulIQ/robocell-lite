@@ -137,3 +137,16 @@ The two models use different optics, dynamics and localization.
 With Lite the fixed client confirms loss at 2.4 s, recovers ID 0 at 4.2 s
 and approaches at 4.4 s. A 32-step run truncates at 3.2 s with no reward.
 With `--swap` it sees ID 1 at 4.2 s and truncates at 8 s with no reward.
+
+With RoboCell the same policy confirms loss at 2.2 s, recovers ID 0
+at 4.4 s and approaches at 4.6 s. The short episode truncates at 3.2 s.
+The alternate marker appears at 4.4 s and the episode truncates at 8 s.
+Neither timeout earns a reward. Only the two configured marker codes
+are accepted. Other decoded IDs count as sampled misses.
+
+The RoboCell trial owns a private ROS context, clock and wheel topics.
+It applies the sole velocity request through the bounded direct drive.
+Contact latches STOP. Reset tears down the context and rebuilds the
+model, odometry and map. The workshop's Follow, Search and manual inputs
+do not share the trial's endpoints. The approach flag measures motion
+in this trial, not a workshop mode switch.
