@@ -3,12 +3,14 @@
 import csv
 import json
 from dataclasses import asdict, dataclass, fields
+from fractions import Fraction
 from itertools import pairwise
-from math import hypot, isclose
+from math import hypot, isclose, ulp
 from pathlib import Path
 from statistics import fmean
 from typing import final
 
+from . import clock
 from . import contracts as c
 from .geometry import cell, local
 from .trace import Trace
@@ -78,9 +80,10 @@ def _losses(observations, marker):
 def _crosses(bend, start, end):
     a = local(bend.center, c.Pose(start.x, start.y, 0))
     b = local(bend.center, c.Pose(end.x, end.y, 0))
-    if not a.x <= 0 < b.x:
+    tolerance = 8 * ulp(max(abs(bend.center.x), abs(bend.center.y), bend.width))
+    if not a.x <= tolerance < b.x:
         return False
-    lateral = a.y - a.x * (b.y - a.y) / (b.x - a.x)
+    lateral = a.y if a.x >= 0 else a.y - a.x * (b.y - a.y) / (b.x - a.x)
     return abs(lateral) <= bend.width / 2
 
 
@@ -198,7 +201,7 @@ def _verdict(episodes, contacts):
         and gate.extended is not None
         and (loss.predictive >= 0.2 or isclose(loss.predictive, 0.2, rel_tol=1e-12))
         and loss.follow is not None
-        and loss.follow <= loss.last + 16
+        and Fraction(str(loss.follow)) - Fraction(str(loss.last)) <= 16
     ):
         return "pass"
     return "fail"
@@ -214,6 +217,8 @@ def score(trace: Trace) -> Report:
             case c.Observation() as observation:
                 observations.append(observation)
             case c.World() as world:
+                if event.time in worlds:
+                    return Report((), len(contacts), "invalid")
                 worlds[event.time] = world
             case c.Diagnostics(id=identity) as decision if identity == marker:
                 diagnostics[event.time] = decision
@@ -223,17 +228,18 @@ def score(trace: Trace) -> Report:
         not observations
         or trace.events[-1].data != "finished"
         or trace.events[-1].time != trace.scenario.run.duration
-        or observations[-1].time != trace.scenario.run.duration
-        or len(observations) != len(worlds)
-        or any(o.time != t for o, t in zip(observations, worlds, strict=True))
     ):
         return Report((), len(contacts), "invalid")
     try:
+        ticks = clock.reset(trace.scenario.run, trace.scenario.camera).ticks
+        for observation, time, tick in zip(observations, worlds, ticks, strict=True):
+            if not observation.time == time == tick.time:
+                return Report((), len(contacts), "invalid")
         gates = {
             bend: _gate(bend, observations, worlds)
             for bend in trace.scenario.run.experiment.bends
         }
-    except IndexError:
+    except (ValueError, IndexError):
         return Report((), len(contacts), "invalid")
     losses = list(_losses(observations, marker))
     episodes = []

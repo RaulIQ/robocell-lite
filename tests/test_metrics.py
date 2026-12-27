@@ -2,12 +2,13 @@
 
 import csv
 from dataclasses import replace
+from math import pi
 from pathlib import Path
 
 import pytest
 
 from robocell_lite import contracts as c
-from robocell_lite.metrics import score, write
+from robocell_lite.metrics import _crosses, _verdict, score, write
 from robocell_lite.trace import Trace, read
 
 
@@ -33,6 +34,9 @@ def trial(
     truth=True,
 ):
     scenario = sample().scenario
+    scenario = replace(
+        scenario, camera=replace(scenario.camera, detection=c.Schedule(1, latency))
+    )
     gate = c.Bend(c.Pose(1, 0.5, 0), 0.75, c.Point(1.5, 0.5))
     run = c.Run(1, 19, 284, c.Experiment(bends=(gate,)))
     events = []
@@ -237,4 +241,28 @@ def test_stale_delivery_cannot_end_a_loss():
     )
     assert score(replace(source, events=tuple(events))).episodes[0].fresh is None, (
         "A stale delivery ended the loss"
+    )
+
+
+def test_a_missing_world_and_observation_pair_invalidates_the_trial():
+    source = trial()
+    events = tuple(event for event in source.events if event.time != 2)
+    assert score(replace(source, events=events)).verdict == "invalid", (
+        "A missing tick inflated predictive travel"
+    )
+
+
+@pytest.mark.parametrize(
+    "follow, expected", [(18.01, "pass"), (18.010000000001, "fail")]
+)
+def test_the_follow_deadline_is_exact_for_decimal_timestamps(follow, expected):
+    loss = replace(score(trial()).episodes[0], last=2.01, follow=follow)
+    assert _verdict((loss,), ()) == expected, "The deadline moved due to rounding"
+
+
+@pytest.mark.parametrize("endpoint, expected", [(1.0, False), (1.0000000001, True)])
+def test_a_rotated_gate_requires_motion_beyond_the_plane(endpoint, expected):
+    gate = c.Bend(c.Pose(1, 1, pi / 2), 1, c.Point(1, 1.1))
+    assert _crosses(gate, c.Point(1.1, 0.7), c.Point(1.1, endpoint)) == expected, (
+        "Projection error changed the crossing"
     )

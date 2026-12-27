@@ -36,7 +36,9 @@ blank in CSV and `null` inside the JSON array of bends.
   crossing the finite gate into positive local x before `fresh`.
 - `target` and `robot` are the first trial ticks after each body crosses that
   gate in the same direction. Test consecutive true positions and interpolate
-  the lateral coordinate at the gate. `hidden` records a robot crossing
+  the lateral coordinate at the gate. The outgoing point must clear the
+  plane by eight units of floating-point precision at the gate scale.
+  `hidden` records a robot crossing
   strictly after `lost` and before `fresh`, including an unresolved loss.
 
 ## Travel and forecasting
@@ -64,7 +66,8 @@ to an absent forecast. An episode without intervals has zero coverage.
 ## RoboCell hidden-bend verdict
 
 A recording requires a terminal event and observation at the configured
-duration and matching world and observation times. Incomplete evidence or a
+duration and one world and observation pair at every scheduled tick from
+zero through the terminal tick. Incomplete evidence or a
 probe outside the grid is `invalid`. Without gates, valid trials are
 `unscored`. Use the first gate and first loss for the RoboCell benchmark.
 A missing loss, a gate never crossed by the target, or a probe already known
@@ -76,7 +79,8 @@ A `pass` requires all of the following. Otherwise the verdict is `fail`.
 - A validated path extends through that gate during loss before reacquisition.
 - Predictive displacement reaches 0.20 m, with relative rounding tolerance
   of 1e-12 at the threshold.
-- Same-ID Follow resumes no later than `last + 16` seconds.
+- Same-ID Follow resumes no later than `last + 16` seconds, using decimal
+  simulation timestamps.
 - No contacts occur anywhere in the trial.
 
 Robot crossing during loss is a separate observation. These thresholds
