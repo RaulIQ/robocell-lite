@@ -75,24 +75,27 @@ def cast(
 
     Project both endpoints onto and across the ray. A segment straddling
     the axis crosses it at the linearly interpolated longitudinal position.
-    Treat offsets within eight units of floating-point precision at the
-    endpoint distance as zero to include corners and collinear walls.
+    Allow for rounding at both the original world coordinates and the
+    projected endpoints so translations preserve corners and collinearity.
     """
     c, s = cos(angle), sin(angle)
+    dx, dy = 2 * ulp(origin.x), 2 * ulp(origin.y)
+    lateral = abs(s) * dx + abs(c) * dy
     nearest = inf
     for wall in walls:
         x, y = wall.start.x - origin.x, wall.start.y - origin.y
         u, v = wall.end.x - origin.x, wall.end.y - origin.y
         a, b = c * y - s * x, c * v - s * u
-        if abs(a) <= 8 * ulp(max(abs(x), abs(y))):
+        if abs(a) <= lateral + 8 * ulp(max(abs(x), abs(y))):
             a = 0.0
-        if abs(b) <= 8 * ulp(max(abs(u), abs(v))):
+        if abs(b) <= lateral + 8 * ulp(max(abs(u), abs(v))):
             b = 0.0
         if a > 0 and b > 0 or a < 0 and b < 0:
             continue
         if a and b:
             left, right = x * v, y * u
-            if isclose(left, right, rel_tol=8 * ulp(1.0)):
+            tolerance = dx * abs(v - y) + dy * abs(u - x)
+            if isclose(left, right, rel_tol=8 * ulp(1.0), abs_tol=tolerance):
                 return 0.0
             hit = (left - right) / (b - a)
         elif a:

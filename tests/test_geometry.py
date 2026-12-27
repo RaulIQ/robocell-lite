@@ -150,3 +150,25 @@ def test_a_slanted_wall_at_the_ray_origin_survives_roundoff(offset, expected):
     wall = Wall(Point(-1, -1), Point(2, 1))
     hit = cast(Point(-0.7 + offset, -0.8), 0, 4, (wall,))
     assert hit == pytest.approx(expected, abs=1e-15), "Wall distance lost precision"
+
+
+@pytest.mark.parametrize("shift", [10, -31, 120, -500, 3000])
+@pytest.mark.parametrize(
+    "angle,offset,expected",
+    [
+        (0, -1e-10, 1e-10),
+        (0, 0, 0),
+        (0, 1e-10, inf),
+        (atan(2 / 3), -1e-10, inf),
+        (atan(2 / 3), 0, 0),
+        (atan(2 / 3), 1e-10, inf),
+    ],
+)
+def test_translating_the_world_preserves_hits_near_a_wall(
+    shift, angle, offset, expected
+):
+    wall = Wall(Point(shift - 1, shift - 1), Point(shift + 2, shift + 1))
+    hit = cast(Point(shift - 0.7 + offset, shift - 0.8), angle, 4, (wall,))
+    assert hit == pytest.approx(expected, rel=0.01, abs=0), (
+        "Translation changed the hit"
+    )
