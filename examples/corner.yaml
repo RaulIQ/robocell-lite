@@ -1,0 +1,22 @@
+version: 1
+run: {step: 0.1, duration: 3, seed: 284}
+scene:
+  grid: {origin: {x: -1, y: -1}, width: 50, height: 40, resolution: 0.1}
+  walls:
+    - {start: {x: -1, y: 0.4}, end: {x: 1, y: 0.4}}
+    - {start: {x: 1, y: 0.4}, end: {x: 1, y: 3}}
+  robot:
+    pose: {x: 0, y: 0, yaw: 0}
+    radius: 0.2
+    linear: {speed: 1, acceleration: 1, braking: 2}
+    angular: {speed: 2, acceleration: 3, braking: 4}
+  target:
+    pose: {x: 2, y: 1.2, yaw: 0}
+    marker: {id: blue, yaw: 3.141592653589793, fov: 2.4}
+    script:
+      - {time: 0, command: {linear: 0.1, angular: 0}}
+camera:
+  mount: {x: 0, y: 0, yaw: 0}
+  optics: {fov: 2.4, minimum: 0.1, maximum: 3.5, rays: 41}
+  detection: {rate: 10}
+  depth: {rate: 10}

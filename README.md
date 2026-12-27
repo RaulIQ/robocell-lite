@@ -2,13 +2,48 @@
 
 RoboCell Lite is a lightweight 2D simulator for developing and comparing mobile robot algorithms. Its first use case is following a moving target through partially mapped rooms after the camera loses sight of it.
 
-**Project status — design stage.** This README defines the first release and its acceptance tests. The simulator and Python API are planned.
+The headless simulator runs closed-loop trials with external Python controllers. Transfer to RoboCell still needs paired validation.
+
+## Try a hidden corner
+
+From the repository root with Python 3.12 or later, install Lite and compare two controllers in the [same scene](examples/corner.yaml).
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -e .
+python - <<'PY'
+from pathlib import Path
+from tempfile import mkdtemp
+from robocell_lite import metrics, trace
+from robocell_lite.scenario import load
+from robocell_lite.simulation import Advance, Simulation, Wait, run_trial
+
+scenario = load("examples/corner.yaml")
+simulation = Simulation(scenario)
+Path("runs").mkdir(exist_ok=True)
+output = Path(mkdtemp(dir="runs"))
+print(output)
+for name, policy, speed in (("wait", Wait(), 0), ("advance", Advance(0.5), 0.5)):
+    report = run_trial(simulation, policy, seed=284)
+    recording = simulation.trace({"name": name, "speed": speed})
+    views = trace.observations(recording, until=scenario.run.duration)
+    seen = [o.time for o in views if any(f.detections for f in o.samples.frames)]
+    print(name, seen[:1], report.contacts)
+    trace.write(output / f"{name}.json", recording)
+    metrics.write(output / f"{name}.csv", report)
+PY
+```
+
+The wall hides the marker initially. Waiting produces `wait [] 0`. Moving at a requested 0.5 m/s reveals the passage and produces `advance [1.2] 0`. The list shows the first detection time in seconds. Neither run has a contact. The episode CSVs have only headers because neither controller loses a previously seen marker.
+
+See [scenario settings](docs/scenarios.md), [trace replay](docs/trace.md), [scoring](docs/metrics.md), [offline viewing](docs/viewer.md) and [development checks](CONTRIBUTING.md).
 
 ## Why build it?
 
 Imagine a target disappearing around a corner. The robot can wait, turn its camera, or move to a better viewpoint. Each decision changes what the robot sees next. A recording can tell us what the original robot saw. To test a different decision, we need a world that responds to it.
 
-Lite will run that feedback loop in a Python process with a virtual clock. This lets developers repeat failures, compare algorithms on the same scenarios and run headless tests in CI without starting ROS 2, Nav2, RTAB-Map, MuJoCo, Docker or a display server.
+Lite runs that feedback loop in a Python process with a virtual clock. This lets developers repeat failures, compare algorithms on the same scenarios and run headless tests in CI without starting ROS 2, Nav2, RTAB-Map, MuJoCo, Docker or a display server.
 
 | Experiment | Question it answers |
 | --- | --- |
@@ -45,10 +80,10 @@ A YAML scenario describes the geometry, initial poses, target motion, robot limi
 | Runner | Advance fixed simulation steps without waiting for wall time. Reset all episode state between runs. Record the scenario, seed, controller configuration and code revisions. |
 | Evaluation | Write a time-ordered JSON trace and a CSV summary. Keep ground truth separate from the controller input. Support headless execution by default. |
 
-### Proposed Python interface
+### Python interface
 
 ```python
-# Illustrative API. The caller supplies the controller.
+# Equivalent to the run_trial helper above.
 def run_trial(simulation, controller, seed):
     controller.reset()
     observation = simulation.reset(seed=seed)
@@ -58,7 +93,11 @@ def run_trial(simulation, controller, seed):
     return simulation.metrics()
 ```
 
-A command contains forward velocity in m/s and yaw rate in rad/s. A step applies the command, advances the world, samples sensors when due and returns the next observation. Optional controller diagnostics expose predictions and mode changes to the evaluator.
+An external controller implements `reset()` and `step(observation)`. Return a `Command` with forward velocity in m/s and yaw rate in rad/s, or an `Action` with a command and diagnostics for the evaluator. Both types live in `robocell_lite.contracts`.
+
+Reset starts a fresh clock, queues, map and trace at time zero. Each step records the decision, advances both bodies, resolves swept contact and records the resulting world. Sensors capture when due. Delivered depth scans update the map before the controller receives the next observation. The final observation and termination event are recorded without requesting another command. See the [tick order and frames](docs/contracts.md).
+
+Only the experiment owner should call `simulation.trace(settings, revisions)`. Supply JSON controller settings and `trace.Revisions(simulator_sha, controller_sha)` when available. The example leaves revisions explicitly unknown.
 
 ## First benchmark — following through occlusion
 
@@ -81,7 +120,7 @@ For each loss, record the last detection, when each bend enters the map and the 
 | M5 | Benchmark scenarios and batch experiments | M4 | Run all layouts headlessly, export per-episode results and reproduce a failed case from its recorded inputs. |
 | M6 | Cross-simulator validation | M5 and a RoboCell adapter | Publish paired results, resource measurements and discrepancies on held-out scenarios. |
 
-A small reference controller in the test suite should exercise the interface independently of RoboCell. An optional 2D viewer can consume the trace after M4. Rendering must leave simulation results unchanged.
+The reference controllers exercise the interface independently of RoboCell. The optional 2D viewer reads saved traces offline.
 
 ## How to validate transfer
 
