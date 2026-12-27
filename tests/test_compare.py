@@ -7,6 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from hamcrest import assert_that, equal_to
 
 from robocell_lite import compare, trace
 from robocell_lite import contracts as c
@@ -51,25 +52,29 @@ def test_synthetic_collision_and_costs_are_explicit():
 def test_failed_preflight_cannot_authorize_a_pair(tmp_path, field):
     data = bundle(tmp_path)
     full = trace.read(tmp_path / "full.json")
-    events = list(full.events)
+    events = list(full()["events"])
     if field == "revision":
-        full = replace(full, revisions=replace(full.revisions, controller="other"))
+        full = replace(
+            full, _revisions=replace(full()["revisions"], _controller="other")
+        )
     if field == "policy":
-        full = replace(full, controller={"name": "other"})
+        full = replace(full, _controller={"name": "other"})
     if field == "seed":
         full = replace(
             full,
-            scenario=replace(full.scenario, run=replace(full.scenario.run, seed=143)),
+            _scenario=replace(
+                full()["scenario"], _run=replace(full()["scenario"]()["run"], _seed=143)
+            ),
         )
     if field == "observations":
         events[1] = replace(
-            events[1], data=replace(events[1].data, pose=c.Pose(0, 0, 0))
+            events[1], _data=replace(events[1]()["data"], _pose=c.Pose(0, 0, 0))
         )
     if field == "command":
-        events[2] = replace(events[2], data=c.Command(0, 1))
+        events[2] = replace(events[2], _data=c.Command(0, 1))
     if field == "empty":
         events = []
-    trace.write(tmp_path / "full.json", replace(full, events=tuple(events)))
+    trace.write(tmp_path / "full.json", replace(full, _events=tuple(events)))
     assert "error" in run(tmp_path, data)["trials"][0], (
         "A mismatched controller or observation passed preflight"
     )
@@ -96,13 +101,15 @@ def test_a_different_host_cannot_supply_comparable_costs(tmp_path):
 def test_closed_loop_observations_can_diverge_after_preflight(tmp_path):
     data = bundle(tmp_path)
     full = trace.read(tmp_path / "full.json")
-    events = list(full.events)
-    obs = events[1].data
+    events = list(full()["events"])
+    obs = events[1]()["data"]
     events[1] = replace(
-        events[1], data=replace(obs, map=replace(obs.map, cells=(-1,) * 6))
+        events[1], _data=replace(obs, _map=replace(obs()["map"], _cells=(-1,) * 6))
     )
-    events[-2] = replace(events[-2], data=replace(events[-2].data, samples=c.Samples()))
-    trace.write(tmp_path / "changed.json", replace(full, events=tuple(events)))
+    events[-2] = replace(
+        events[-2], _data=replace(events[-2]()["data"], _samples=c.Samples())
+    )
+    trace.write(tmp_path / "changed.json", replace(full, _events=tuple(events)))
     data["trials"][0]["robocell"] = "changed.json"
     row = run(tmp_path, data)["trials"][0]
     assert (row["visibility_disagreement"], row["map_gap"]) == (0.25, 0.5), (
@@ -118,10 +125,10 @@ def test_reversed_controller_order_is_flagged(tmp_path):
             tmp_path / f"other-{name}.json",
             replace(
                 old,
-                controller={"name": "alternative"},
-                revisions=replace(
-                    old.revisions,
-                    simulator="synthetic-" + ("full" if name == "lite" else "lite"),
+                _controller={"name": "alternative"},
+                _revisions=replace(
+                    old()["revisions"],
+                    _simulator="synthetic-" + ("full" if name == "lite" else "lite"),
                 ),
             ),
         )
@@ -145,8 +152,10 @@ def test_repeated_trials_report_sample_variability(tmp_path):
     data = bundle(tmp_path)
     for name in ("lite", "full"):
         old = trace.read(tmp_path / f"{name}.json")
-        scenario = replace(old.scenario, run=replace(old.scenario.run, seed=513))
-        trace.write(tmp_path / f"again-{name}.json", replace(old, scenario=scenario))
+        scenario = replace(
+            old()["scenario"], _run=replace(old()["scenario"]()["run"], _seed=513)
+        )
+        trace.write(tmp_path / f"again-{name}.json", replace(old, _scenario=scenario))
     data["trials"].append(
         {
             "case": "synthetic-bend",
@@ -165,9 +174,10 @@ def test_matching_paths_cannot_hide_a_changed_scenario(tmp_path):
     for name in ("lite", "full"):
         old = trace.read(tmp_path / f"{name}.json")
         scenario = replace(
-            old.scenario, camera=replace(old.scenario.camera, mount=c.Pose(1, 1, 1))
+            old()["scenario"],
+            _camera=replace(old()["scenario"]()["camera"], _mount=c.Pose(1, 1, 1)),
         )
-        trace.write(tmp_path / f"again-{name}.json", replace(old, scenario=scenario))
+        trace.write(tmp_path / f"again-{name}.json", replace(old, _scenario=scenario))
     data["trials"].append(
         {
             "case": "synthetic-bend",
@@ -229,7 +239,7 @@ def test_live_trials_cannot_reuse_preflight_evidence(tmp_path):
     for name in ("lite", "full"):
         path = tmp_path / f"{name}.json"
         old = trace.read(path)
-        trace.write(path, replace(old, revisions=trace.Revisions(name, "test")))
+        trace.write(path, replace(old, _revisions=trace.Revisions(name, "test")))
     assert "preflight" in run(tmp_path, data)["trials"][0]["error"], (
         "The preflight entered held-out results"
     )
@@ -262,7 +272,8 @@ def test_a_missing_decision_invalidates_the_trial(tmp_path, side):
     path = tmp_path / data["trials"][0][side]
     old = trace.read(path)
     trace.write(
-        tmp_path / "missing.json", replace(old, events=old.events[:2] + old.events[3:])
+        tmp_path / "missing.json",
+        replace(old, _events=old()["events"][:2] + old()["events"][3:]),
     )
     data["trials"][0][side] = "missing.json"
     result = run(tmp_path, data)
@@ -277,16 +288,16 @@ def test_distinct_held_out_scenarios_allow_different_commands(tmp_path):
     data["synthetic"] = False
     for side in ("lite", "robocell"):
         path = tmp_path / data["checks"][0][side]
-        recording = replace(trace.read(path), revisions=trace.Revisions(side, "test"))
+        recording = replace(trace.read(path), _revisions=trace.Revisions(side, "test"))
         trace.write(path, recording)
-        camera = replace(recording.scenario.camera, mount=c.Pose(1, 1, 1))
-        events = list(recording.events)
+        camera = replace(recording()["scenario"]()["camera"], _mount=c.Pose(1, 1, 1))
+        events = list(recording()["events"])
         if side == "robocell":
-            events[2] = replace(events[2], data=c.Command(0, 0.2))
+            events[2] = replace(events[2], _data=c.Command(0, 0.2))
         trial = replace(
             recording,
-            scenario=replace(recording.scenario, camera=camera),
-            events=tuple(events),
+            _scenario=replace(recording()["scenario"], _camera=camera),
+            _events=tuple(events),
         )
         data["trials"][0][side] = f"held-{side}.json"
         trace.write(tmp_path / f"held-{side}.json", trial)
@@ -302,10 +313,11 @@ def checks(folder):
         recording = trace.read(path)
         public = tuple(
             e
-            for e in recording.events
-            if isinstance(e.data, (c.Observation, c.Command)) or e.data == "finished"
+            for e in recording()["events"]
+            if isinstance(e()["data"], (c.Observation, c.Command))
+            or e()["data"] == "finished"
         )
-        trace.write(path, replace(recording, events=public))
+        trace.write(path, replace(recording, _events=public))
     path = folder / "checks.json"
     path.write_text(json.dumps(data))
     return path
@@ -326,8 +338,11 @@ def test_standalone_checks_compare_commands_without_truth(tmp_path, delta, statu
     manifest = checks(tmp_path)
     path = tmp_path / "full.json"
     full = trace.read(path)
-    command = replace(full.events[1], data=c.Command(delta, -delta))
-    trace.write(path, replace(full, events=(full.events[0], command, *full.events[2:])))
+    command = replace(full()["events"][1], _data=c.Command(delta, -delta))
+    trace.write(
+        path,
+        replace(full, _events=(full()["events"][0], command, *full()["events"][2:])),
+    )
     result = preflight(manifest)
     report = json.loads(result.stdout)
     row = report["checks"][0]
@@ -360,9 +375,9 @@ def test_identical_broken_streams_cannot_agree(tmp_path, order):
         path = tmp_path / name
         recording = trace.read(path)
         events = tuple(
-            replace(recording.events[i], sequence=j) for j, i in enumerate(order)
+            replace(recording()["events"][i], _sequence=j) for j, i in enumerate(order)
         )
-        trace.write(path, replace(recording, events=events))
+        trace.write(path, replace(recording, _events=events))
     assert "error" in compare.report(manifest, preflight=True)["checks"][0], (
         "A broken exchange passed preflight"
     )
@@ -371,7 +386,7 @@ def test_identical_broken_streams_cannot_agree(tmp_path, order):
 def test_standalone_checks_require_provenance(tmp_path):
     manifest = checks(tmp_path)
     path = tmp_path / "full.json"
-    trace.write(path, replace(trace.read(path), revisions=trace.Revisions()))
+    trace.write(path, replace(trace.read(path), _revisions=trace.Revisions()))
     assert "error" in compare.report(manifest, preflight=True)["checks"][0], (
         "Unknown revisions passed preflight"
     )
@@ -402,8 +417,11 @@ def test_mistimed_commands_cannot_pass_preflight(tmp_path):
     manifest = checks(tmp_path)
     path = tmp_path / "full.json"
     full = trace.read(path)
-    command = replace(full.events[1], time=0.1)
-    trace.write(path, replace(full, events=(full.events[0], command, *full.events[2:])))
+    command = replace(full()["events"][1], _time=0.1)
+    trace.write(
+        path,
+        replace(full, _events=(full()["events"][0], command, *full()["events"][2:])),
+    )
     assert "error" in compare.report(manifest, preflight=True)["checks"][0], (
         "A delayed command passed preflight"
     )
@@ -443,4 +461,15 @@ def test_duplicate_fields_cannot_hide_evidence(tmp_path, key, duplicate):
     result = preflight(path)
     assert (result.returncode, "Duplicate" in result.stderr) == (2, True), (
         "Preflight accepted a repeated field"
+    )
+
+
+def test_malformed_trial_cannot_discard_completed_comparisons(tmp_path: Path) -> None:
+    data = bundle(tmp_path)
+    data["trials"].append([])
+    result = run(tmp_path, data)
+    assert_that(
+        (result["summary"][0]["n"], "error" in result["trials"][1]),
+        equal_to((1, True)),
+        "The report did not retain both valid and malformed trials",
     )

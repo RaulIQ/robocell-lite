@@ -38,12 +38,12 @@ def test_playback_tracks_multiple_losses_and_clears_old_predictions(tmp_path):
     trace = read(sample())
     source = tmp_path / "twice.json"
     output = tmp_path / "twice.html"
-    events = list(trace.events)
-    observation = events[-2].data
-    frame = observation.samples.frames[0]
-    miss = c.Samples((replace(frame, detections=()),))
-    events[-2] = replace(events[-2], data=replace(observation, samples=miss))
-    write(source, replace(trace, events=tuple(events)))
+    events = list(trace()["events"])
+    observation = events[-2]()["data"]
+    frame = observation()["samples"]()["frames"][0]
+    miss = c.Samples((replace(frame, _detections=()),))
+    events[-2] = replace(events[-2], _data=replace(observation, _samples=miss))
+    write(source, replace(trace, _events=tuple(events)))
     export(source, output)
     page = output.read_text()
     assert (
@@ -58,9 +58,11 @@ def test_playback_escapes_untrusted_mode_names(tmp_path):
     trace = read(sample())
     source = tmp_path / "input.json"
     output = tmp_path / "playback.html"
-    events = list(trace.events)
-    events[5] = replace(events[5], data=c.Diagnostics("</title><script>bad()", "amber"))
-    write(source, replace(trace, events=tuple(events)))
+    events = list(trace()["events"])
+    events[5] = replace(
+        events[5], _data=c.Diagnostics("</title><script>bad()", "amber")
+    )
+    write(source, replace(trace, _events=tuple(events)))
     export(source, output)
     assert "<script>bad()" not in output.read_text(), "Trace supplied executable markup"
 

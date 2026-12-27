@@ -1,6 +1,6 @@
 """Loading and exporting versioned scenario files."""
 
-from dataclasses import asdict, replace
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -19,10 +19,10 @@ def test_minimal_scenario_resolves_optional_settings() -> None:
     scenario = load(example())
     assert_that(
         (
-            scenario.run.experiment,
-            scenario.scene.target.radius,
-            scenario.camera.depth.latency,
-            scenario.camera.mount,
+            scenario()["run"]()["experiment"],
+            scenario()["scene"]()["target"]()["radius"],
+            scenario()["camera"]()["depth"]()["latency"],
+            scenario()["camera"]()["mount"],
         ),
         equal_to((Experiment(), 0, 0, Pose(0.13, -0.02, 0.1))),
         "Defaults or the mount frame did not match the scenario",
@@ -33,7 +33,7 @@ def test_export_preserves_an_overridden_seed_and_resolved_inputs(
     tmp_path: Path,
 ) -> None:
     original = load(example())
-    scenario = replace(original, run=replace(original.run, seed=827))
+    scenario = replace(original, _run=replace(original()["run"], _seed=827))
     path = tmp_path / "rerun.yaml"
     dump(path, scenario)
     assert_that(
@@ -47,9 +47,13 @@ def test_export_includes_defaults_as_explicit_fields(tmp_path: Path) -> None:
     scenario = load(example())
     path = tmp_path / "resolved.yaml"
     dump(path, scenario)
+    expected = yaml.safe_load(example().read_text())
+    expected["run"]["experiment"] = {"bends": [], "dropouts": []}
+    expected["scene"]["target"]["radius"] = 0
+    expected["camera"]["depth"]["latency"] = 0
     assert_that(
         yaml.safe_load(path.read_text()),
-        equal_to(yaml.safe_load(yaml.safe_dump(asdict(scenario)))),
+        equal_to(expected),
         "The file did not include every resolved field",
     )
 
@@ -58,6 +62,11 @@ def test_export_includes_defaults_as_explicit_fields(tmp_path: Path) -> None:
     ("field", "value"),
     [
         ("version", 2),
+        ("version", 1.0),
+        ("run.step", True),
+        ("run.experiment", None),
+        ("scene.target.marker.id", 421),
+        ("scene.target.script", "turn"),
         ("run.step", 0),
         ("run.duration", 0.31),
         ("run.seed", True),
@@ -150,6 +159,10 @@ def test_zero_length_wall_cannot_define_an_obstacle(tmp_path: Path) -> None:
         "!!timestamp invalid",
         "!!bool maybe",
         '!!int ""',
+        "!!map [1, 2]",
+        "!!seq {x: 2}",
+        "!!str [x]",
+        "run: &run {experiment: *run}",
     ],
 )
 def test_malformed_yaml_cannot_start_a_trial(

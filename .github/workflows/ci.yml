@@ -28,9 +28,27 @@ jobs:
       - run: ruff check .
       - run: ruff format --check .
       - run: python -m pytest
-      - name: Verify pytest-eo installation and collection
-        if: matrix.python == '3.14'
+      - name: Check the optional Gymnasium interface from the wheel
         run: |
-          python -m venv .venv-eo
-          .venv-eo/bin/python -m pip install --group eo -e .
-          .venv-eo/bin/python -m pytest --eo -o required_plugins=pytest-eo==0.7.0 -o python_files= -q --collect-only
+          wheel=(dist/*.whl)
+          python -m pip install "${wheel[0]}[gym]"
+          python -m pytest tests/test_environment.py tests/test_boundary.py
+          cd "$RUNNER_TEMP"
+          python -c 'from robocell_lite.environment import Recovery; from gymnasium.utils.env_checker import check_env; check_env(Recovery())'
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - run: python -m pip install --group eo -e '.[gym]'
+      - name: Check the external interface
+        run: |
+          adapter=src/robocell_lite/environment.py
+          ruff check "$adapter"
+          ruff format --check "$adapter"
+          mypy --strict "$adapter"
+      - name: Audit the full simulator implementation
+        run: python -m pytest --eo -o required_plugins=pytest-eo==0.7.0 -o python_files= -q --tb=short

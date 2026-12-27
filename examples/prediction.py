@@ -25,7 +25,10 @@ def velocity(previous: Sample, last: Sample, time: float) -> c.Point:
     start, a = previous
     end, b = last
     ratio = (time - end) / (end - start)
-    return c.Point(b.x + ratio * (b.x - a.x), b.y + ratio * (b.y - a.y))
+    return c.Point(
+        b()["x"] + ratio * (b()["x"] - a()["x"]),
+        b()["y"] + ratio * (b()["y"] - a()["y"]),
+    )
 
 
 @final
@@ -43,23 +46,25 @@ class Tracking:
 
     def step(self, observation: c.Observation) -> c.Command | c.Action:
         wait = c.Command(0, 0)
-        for frame in observation.samples.frames:
-            captured = frame.stamp.captured
-            for detection in frame.detections:
-                if detection.id == self._marker and (
+        for frame in observation()["samples"]()["frames"]:
+            captured = frame()["stamp"]()["captured"]
+            for detection in frame()["detections"]:
+                if detection()["id"] == self._marker and (
                     not self._history or captured > self._history[-1][0]
                 ):
-                    self._history.append((captured, detection.position))
+                    self._history.append((captured, detection()["position"]))
         if len(self._history) < 2:
             return wait
         previous, last = self._history
-        time = float(Fraction(str(observation.time)) + Fraction(str(self._interval)))
+        time = float(
+            Fraction(str(observation()["time"])) + Fraction(str(self._interval))
+        )
         point = self._method(previous, last, time)
         prediction = c.Prediction(
             (last[1], point),
             (c.Forecast(time, point),),
-            validated=False,
-            exhausted=False,
+            _validated=False,
+            _exhausted=False,
         )
         return c.Action(wait, c.Diagnostics("Predict", self._marker, (prediction,)))
 
@@ -97,10 +102,12 @@ def compare(output: Path) -> None:
     steady = scenario.load(
         Path(__file__).resolve().parents[1] / "scenarios/dropout.yaml"
     )
-    target = steady.scene.target
-    stop = c.Instruction(steady.run.experiment.dropouts[0].start, c.Command(0, 0))
-    stopped = replace(target, script=(*target.script, stop))
-    hidden = replace(steady, scene=replace(steady.scene, target=stopped))
+    target = steady()["scene"]()["target"]
+    stop = c.Instruction(
+        steady()["run"]()["experiment"]()["dropouts"][0]()["start"], c.Command(0, 0)
+    )
+    stopped = replace(target, _script=(*target()["script"], stop))
+    hidden = replace(steady, _scene=replace(steady()["scene"], _target=stopped))
     errors = []
     with (output / "comparison.csv").open("x", encoding="utf-8", newline="") as stream:
         table = csv.writer(stream)
@@ -111,28 +118,34 @@ def compare(output: Path) -> None:
             scenario.dump(output / f"{condition}.yaml", inputs)
             benchmark.clearance(inputs)
             for name, method in (("position", position), ("velocity", velocity)):
-                policy = Tracking(target.marker.id, inputs.run.step, method)
+                policy = Tracking(
+                    target()["marker"]()["id"], inputs()["run"]()["step"], method
+                )
                 simulation = Simulation(inputs)
-                report = run_trial(simulation, policy, inputs.run.seed)
-                recording = simulation.trace({"name": name, "marker": target.marker.id})
+                report = run_trial(simulation, policy, inputs()["run"]()["seed"])
+                recording = simulation.trace(
+                    {"name": name, "marker": target()["marker"]()["id"]}
+                )
                 trace.write(output / f"{condition}-{name}.json", recording)
-                (loss,) = report.episodes
-                if loss.fresh is None or loss.error is None or loss.coverage != 1:
+                (loss,) = report[0]
+                _, lost, fresh, _ = loss.timing()
+                error, coverage, _, _ = loss.accuracy()
+                if fresh is None or error is None or coverage != 1:
                     raise ValueError(
                         f"Incomplete forecast evidence for {condition}/{name}"
                     )
-                samples = round((loss.fresh - loss.lost) / inputs.run.step)
+                samples = round((fresh - lost) / inputs()["run"]()["step"])
                 table.writerow(
                     (
                         condition,
                         name,
-                        inputs.run.seed,
+                        inputs()["run"]()["seed"],
                         samples,
-                        loss.coverage,
-                        loss.error,
+                        coverage,
+                        error,
                     )
                 )
-                errors.append((condition, name, loss.error))
+                errors.append((condition, name, error))
     _plot(output / "comparison.svg", errors)
 
 

@@ -8,7 +8,7 @@ import pytest
 from hamcrest import assert_that, equal_to
 
 from robocell_lite.contracts import Point
-from robocell_lite.records import many, number, read, record, scenario
+from robocell_lite.records import many, number, read, record, scenario, wire
 
 
 def test_a_malformed_instruction_identifies_its_field() -> None:
@@ -34,7 +34,7 @@ def test_an_array_preserves_the_record_type_and_numeric_encoding() -> None:
     points = many(record(Point, x=number, y=number))([{"y": 17.0, "x": 5}])
     assert_type(points, tuple[Point, ...])
     assert_that(
-        json.dumps([(point.x, point.y) for point in points]),
+        json.dumps([(point()["x"], point()["y"]) for point in points]),
         equal_to("[[5, 17.0]]"),
         "The decoder did not preserve integer and floating point fields",
     )
@@ -62,3 +62,13 @@ def test_nested_json_fields_cannot_overwrite_each_other(tmp_path: Path) -> None:
     path.write_text('{"run": {"seed": 284, "seed": 318}}')
     with pytest.raises(ValueError, match="Duplicate JSON field seed"):
         read(path)
+
+
+def test_resolved_scenario_roundtrips_with_original_names_and_numbers() -> None:
+    path = Path(__file__).parent / "fixtures" / "trace.json"
+    data = json.loads(path.read_text())["scenario"]
+    assert_that(
+        json.dumps(wire(scenario(data)), sort_keys=True),
+        equal_to(json.dumps(data, sort_keys=True)),
+        "Nested field names or numeric encodings did not survive",
+    )

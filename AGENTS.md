@@ -10,9 +10,10 @@ adapters outside Lite. Avoid copying production algorithms into the simulator.
 
 ## Preserve the experiment
 
-- Keep the [version 1 Python API](docs/contracts.md), including public record
-  fields, immutable snapshots, `reset`, `step` and `run_trial`. Maintain
-  compatibility with existing scenarios, traces and controllers.
+- Use Gymnasium as the supported Python API for running experiments.
+  Preserve version 1 scenario and trace formats, deterministic results
+  and immutable snapshots. Keep the [simulation records](docs/contracts.md)
+  internal. Update all in-tree consumers when those records change.
 - The simulator owns geometry, scripted motion, contact, time and sensing.
   Controllers receive only delivered observations. Keep predictors separate
   from motion policies. Only the evaluator can use hidden truth for scoring.
@@ -45,3 +46,14 @@ adapters outside Lite. Avoid copying production algorithms into the simulator.
 5. Search for duplicates before filing a separate reproducible defect.
    Prioritize issues that affect correctness or experiment validity. Defer
    unrelated tooling, cosmetic changes and speculative refactoring.
+
+## Recovery-v0
+
+Keep [Recovery-v0](docs/recovery.md) the default experiment entry point.
+Only `src/robocell_lite/environment.py` may import Gymnasium in the package.
+Limit that file to registration, spaces, standard API signatures and delegation.
+Put validation, simulation, perception, scoring and termination in audited
+modules. Audit the entire `src/robocell_lite` package with pytest-eo.
+Never add another EO exclusion. Run the full audit, the interface
+checks in CONTRIBUTING.md and the shared contract tests before review.
+Keep the optional install independent of ROS, Docker, MuJoCo and a display.

@@ -49,7 +49,7 @@ def samples(
     run = c.Run(0.1, 0.4, 284, c.Experiment(gaps))
     scenario = c.Scenario(run, scene, camera)
     world = c.World(robot, target, c.Command(0, 0))
-    ticks = clock.reset(run, camera).ticks
+    ticks = clock.reset(run, camera)[0]
     return [capture(scenario, world, tick) for tick in ticks]
 
 
@@ -60,7 +60,7 @@ def test_translated_rotated_mount_reports_the_current_world_position() -> None:
         walls=(wall(-2),),
     )[0]
     assert_that(
-        (frame.sample, scan.sample),
+        (frame()["sample"], scan()["sample"]),
         equal_to(
             (
                 c.Frame(
@@ -77,7 +77,7 @@ def test_translated_rotated_mount_reports_the_current_world_position() -> None:
 def test_capture_respects_independent_deadlines_and_sample_order() -> None:
     timeline = samples(c.Pose(1, 0, 0), rig())
     assert_that(
-        [[event.reason for event in events] for events in timeline],
+        [[event()["reason"] for event in events] for events in timeline],
         equal_to(
             [["visible", "depth"], [], ["visible"], [], ["visible", "depth"]],
         ),
@@ -90,9 +90,9 @@ def test_capture_respects_independent_deadlines_and_sample_order() -> None:
     [c.Pose(1, 1, 0), c.Pose(1, -1, 0), c.Pose(0.2, 0, tau), c.Pose(4, 0, 0)],
 )
 def test_both_apertures_and_range_include_their_edges(target: c.Pose) -> None:
-    detection = c.Detection("indigo", c.Point(target.x, target.y))
+    detection = c.Detection("indigo", c.Point(target()["x"], target()["y"]))
     assert_that(
-        samples(target, rig())[0][0].sample,
+        samples(target, rig())[0][0]()["sample"],
         equal_to(c.Frame(c.Stamp(0, 0.2, c.Pose(0, 0, 0)), (detection,))),
         "The sensor did not detect the marker on an inclusive boundary",
     )
@@ -135,7 +135,7 @@ def test_depth_exposes_only_the_first_usable_return(
     expected: c.Ray,
 ) -> None:
     assert_that(
-        samples(c.Pose(1, 0, 0), rig(), walls=walls)[0][1].sample,
+        samples(c.Pose(1, 0, 0), rig(), walls=walls)[0][1]()["sample"],
         equal_to(c.Scan(c.Stamp(0, 0, c.Pose(0, 0, 0)), (expected,))),
         "Depth did not respect range and occlusion",
     )
@@ -148,7 +148,7 @@ def test_depth_samples_the_entire_aperture_from_right_to_left() -> None:
         c.Ray(pi / 4, 4, "miss"),
     )
     assert_that(
-        samples(c.Pose(1, 0, 0), rig(rays=3))[0][1].sample,
+        samples(c.Pose(1, 0, 0), rig(rays=3))[0][1]()["sample"],
         equal_to(c.Scan(c.Stamp(0, 0, c.Pose(0, 0, 0)), rays)),
         "Ray angles did not span the aperture",
     )
@@ -174,7 +174,7 @@ def test_private_dropout_and_physical_visibility_are_independent(
         (frame, scan),
         equal_to(
             (
-                c.Capture(empty, reason, dropout=True),
+                c.Capture(empty, reason, _dropout=True),
                 samples(target, rig(), walls=walls)[0][1],
             )
         ),
@@ -187,7 +187,7 @@ def test_a_dropout_stops_at_its_exclusive_capture_boundary() -> None:
     detected = (c.Detection("indigo", c.Point(1, 0)),)
     pose = c.Pose(0, 0, 0)
     assert_that(
-        [events[0].sample for events in frames if events],
+        [events[0]()["sample"] for events in frames if events],
         equal_to(
             [
                 c.Frame(c.Stamp(0, 0.2, pose), detected),
@@ -203,7 +203,7 @@ def test_a_wall_blocks_only_markers_at_or_behind_it() -> None:
     stamp = c.Stamp(0, 0.2, c.Pose(0, 0, 0))
     assert_that(
         [
-            samples(c.Pose(x, 0, 0), rig(), walls=(wall(1),))[0][0].sample
+            samples(c.Pose(x, 0, 0), rig(), walls=(wall(1),))[0][0]()["sample"]
             for x in (0.5, 1, 2)
         ],
         equal_to(
@@ -223,7 +223,7 @@ def test_translating_the_near_limit_preserves_inclusive_returns() -> None:
     frame, scan = samples(c.Pose(1.2, 0, 0), setup, walls=(wall(1.3),))[0]
     edge = samples(c.Pose(2, 0, 0), setup, walls=(wall(1.2),))[0][1]
     assert_that(
-        (frame.reason, scan.sample, edge.sample),
+        (frame()["reason"], scan()["sample"], edge()["sample"]),
         equal_to(
             (
                 "visible",
@@ -243,7 +243,7 @@ def test_translated_maximum_range_is_a_depth_hit() -> None:
     )[0][1]
     stamp = c.Stamp(0, 0, c.Pose(10.1, 0, 0))
     assert_that(
-        scan.sample,
+        scan()["sample"],
         equal_to(c.Scan(stamp, (c.Ray(0, 0.3, "hit"),))),
         "The translated wall did not return a maximum-range hit",
     )
@@ -265,7 +265,7 @@ def test_full_turns_preserve_the_aperture_boundaries(
 ) -> None:
     frame = samples(c.Pose(1, 1, marker), rig(robot=(0, 0, camera)))[0][0]
     assert_that(
-        frame.reason,
+        frame()["reason"],
         equal_to(reason),
         "Full turns did not preserve the aperture boundaries",
     )

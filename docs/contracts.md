@@ -1,17 +1,12 @@
-# Simulation contracts, version 1
+# Internal simulation contracts and version 1 files
 
-The standard-library records in [contracts.py](../src/robocell_lite/contracts.py)
-define the boundary between the simulator, controller and evaluator. The proposed
-runner accepts any Python object implementing the `Controller` protocol.
-
-```python
-controller.reset()
-observation = simulation.reset(seed=284)
-while not simulation.finished:
-    decision = controller.step(observation)
-    observation = simulation.step(decision)
-result = simulation.metrics()
-```
+Use [Gymnasium](recovery.md) to run Python experiments. The following
+interfaces are implementation details for the batch CLI and evaluator.
+[Policy](../src/robocell_lite/contracts.py) describes an internal policy.
+Frozen values publish detached snapshots, for example
+`observation()["pose"]()["x"]`. The wire codec retains the original JSON
+and YAML field names. The [prediction example](../examples/prediction.py)
+shows how the evaluator records diagnostics.
 
 A controller returns a `Command` or an `Action` containing the command and
 diagnostics. Only the command affects motion. Controllers receive an
@@ -53,8 +48,8 @@ are inclusive. The marker is at the target center, facing along target yaw
 plus marker yaw. Its full aperture is measured toward the camera. A detection
 reports the marker ID and world position at capture.
 
-`Samples.frames == ()` means no new camera frame was delivered. A delivered
-`Frame` with `detections == ()` means a sampled miss. Only private `Capture`
+`samples()["frames"] == ()` means no new camera frame was delivered. A delivered
+`Frame` with `frame()["detections"] == ()` means a sampled miss. Only private `Capture`
 events distinguish unsampled ticks from pending deliveries. They record the
 physical visibility reason separately from controlled dropout. Suppress only
 detections captured in `[start, end)`. Keep depth independent.
@@ -91,7 +86,7 @@ Never infer free cells closer than minimum range.
    `"finished"` at that boundary. No further action is requested. Discard
    pending deliveries on reset.
 
-`Event(version=1, time=..., sequence=..., data=...)` uses nondecreasing
+`Event(time, sequence, data)` records version 1 and uses nondecreasing
 simulation time and a strictly increasing sequence across the trial. Preserve
 the payload type in serialized traces. The event payloads have these roles.
 

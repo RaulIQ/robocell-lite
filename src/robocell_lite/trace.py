@@ -1,251 +1,114 @@
 """Versioned JSON evidence for offline evaluation and observation replay."""
 
 import json
-from dataclasses import asdict, dataclass
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import final
 
-from . import contracts as c
-from . import records
-from .records import (
-    command,
-    diagnostics,
-    flag,
-    integer,
-    many,
-    number,
-    point,
-    pose,
+from robocell_lite import contracts as c
+from robocell_lite import records
+from robocell_lite.evidence import Evidence
+from robocell_lite.model.revisions import Revisions
+from robocell_lite.model.trace import Trace
+from robocell_lite.records import (
     record,
     scenario,
     text,
     version,
 )
 
+__all__ = ["Revisions", "Trace", "observations", "read", "write"]
 
-@final
-@dataclass(frozen=True, slots=True)
-class Revisions:
-    """Source revisions supplied by the experiment owner."""
-
-    simulator: str = "unknown"
-    controller: str = "unknown"
+_revisions = record(Revisions, simulator=text, controller=text)
 
 
 @final
 @dataclass(frozen=True, slots=True)
-class Trace:
-    """Simulation inputs and ordered evidence, excluding performance measurements."""
+class _Recording:
+    """Read the fixed schema before exposing any evidence."""
 
-    scenario: c.Scenario
-    events: tuple[c.Event, ...]
-    controller: dict
-    revisions: Revisions = Revisions()
+    _raw: object
 
-
-def _choice(*choices):
-    def decode(value):
-        if value not in choices:
-            raise ValueError(f"expected one of {choices}")
-        return value
-
-    return decode
-
-
-_stamp = record(c.Stamp, captured=number, delivered=number, pose=pose)
-_frame = record(
-    c.Frame, stamp=_stamp, detections=many(record(c.Detection, id=text, position=point))
-)
-_ray = record(
-    c.Ray,
-    angle=number,
-    distance=number,
-    status=_choice("hit", "miss", "blind", "invalid"),
-)
-_scan = record(c.Scan, stamp=_stamp, rays=many(_ray))
-_samples = record(c.Samples, frames=many(_frame), scans=many(_scan))
-_payloads = {
-    "world": record(c.World, robot=pose, target=pose, velocity=command),
-    "frame": record(
-        c.Capture,
-        sample=_frame,
-        reason=_choice("visible", "range", "fov", "facing", "occluded"),
-        dropout=flag,
-    ),
-    "scan": record(c.Capture, sample=_scan, reason=_choice("depth"), dropout=flag),
-    "command": command,
-    "diagnostics": diagnostics,
-    "contact": record(
-        c.Contact,
-        body=_choice("wall", "target"),
-        index=integer,
-        pose=pose,
-        repeated=flag,
-    ),
-}
-_cells = {-1: "?", 0: ".", 100: "#"}
-_values = {symbol: value for value, symbol in _cells.items()}
+    def __call__(self) -> Trace:
+        match self._raw:
+            case {
+                "version": v,
+                "scenario": inputs,
+                "events": values,
+                "controller": {**policy},
+                "revisions": revisions,
+                **other,
+            } if not other:
+                version(v)
+                resolved = scenario(inputs)
+                events = Evidence(resolved()["scene"]()["grid"]).decode(values)
+                return Trace(
+                    resolved,
+                    events,
+                    records.Fields("Invalid policy key {key}")(policy.items()),
+                    _revisions(revisions),
+                )
+        message = "Malformed trace header"
+        raise ValueError(message)
 
 
-def _encode(events, grid):
-    previous = ()
-    for event in events:
-        match event.data:
-            case c.Observation(time, location, occupancy, samples):
-                if occupancy.grid != grid:
-                    raise ValueError("Observation grid differs from the scenario")
-                cells = occupancy.cells
-                try:
-                    image = (
-                        "=" if cells == previous else "".join(_cells[v] for v in cells)
-                    )
-                except KeyError as error:
-                    raise ValueError("Invalid map cell") from error
-                previous = cells
-                payload = {
-                    "observation": {
-                        "time": time,
-                        "pose": asdict(location),
-                        "map": image,
-                        "samples": asdict(samples),
-                    }
-                }
-            case "finished":
-                payload = "finished"
-            case data:
-                match data:
-                    case c.World():
-                        key = "world"
-                    case c.Capture(c.Frame()):
-                        key = "frame"
-                    case c.Capture(c.Scan()):
-                        key = "scan"
-                    case c.Command():
-                        key = "command"
-                    case c.Diagnostics():
-                        key = "diagnostics"
-                    case c.Contact():
-                        key = "contact"
-                    case _:
-                        raise ValueError("Unknown event data")
-                payload = {key: asdict(data)}
-        yield {
-            "time": event.time,
-            "sequence": event.sequence,
-            "version": event.version,
-            "data": payload,
+@final
+@dataclass(frozen=True, slots=True)
+class _Write:
+    """Persist a validated recording."""
+
+    _validate: type[_Recording]
+
+    def __call__(self, path: str | Path, trace: Trace) -> None:
+        """Persist validated deterministic evidence as UTF-8 JSON."""
+        evidence = Evidence(trace()["scenario"]()["scene"]()["grid"])
+        raw = {
+            "version": 1,
+            "scenario": records.wire(trace()["scenario"]),
+            "controller": trace()["controller"],
+            "revisions": records.wire(trace()["revisions"]),
+            "events": list(evidence.encode(trace()["events"])),
         }
+        self._validate(raw)()
+        encoded = json.dumps(
+            raw,
+            allow_nan=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        Path(path).write_text(encoded + "\n", encoding="utf-8")
 
 
-def _events(values, grid):
-    previous = ()
-
-    def occupancy(image):
-        nonlocal previous
-        if image != "=":
-            try:
-                previous = tuple(_values[symbol] for symbol in text(image))
-            except KeyError as error:
-                raise ValueError("invalid map cell") from error
-        if not previous or len(previous) != grid.width * grid.height:
-            raise ValueError("map size differs from the scenario")
-        return c.Map(grid, previous)
-
-    observation = record(
-        c.Observation, time=number, pose=pose, map=occupancy, samples=_samples
-    )
-    parsers = {**_payloads, "observation": observation}
-
-    def payload(value):
-        match value:
-            case "finished":
-                return value
-            case dict() if len(value) == 1:
-                key, fields = next(iter(value.items()))
-                if key in parsers:
-                    return parsers[key](fields)
-        raise ValueError("unknown event data")
-
-    return many(
-        record(c.Event, time=number, sequence=integer, version=version, data=payload)
-    )(values)
+write = _Write(_Recording)
 
 
-def _validate(event):
-    match event.data:
-        case c.Observation(time, _, _, samples):
-            if time != event.time:
-                raise ValueError("Observation time differs from event time")
-            for sample in (*samples.frames, *samples.scans):
-                stamp = sample.stamp
-                if not 0 <= stamp.captured <= stamp.delivered == time:
-                    raise ValueError("Invalid sample delivery time")
-        case c.Capture(sample):
-            if not sample.stamp.captured == event.time <= sample.stamp.delivered:
-                raise ValueError("Invalid capture time")
+@final
+@dataclass(frozen=True, slots=True)
+class _Read:
+    """Decode a single recording."""
+
+    _source: Callable[[str | Path], object]
+
+    def __call__(self, path: str | Path) -> Trace:
+        """Load evaluator data only from the fixed version 1 schema."""
+        return _Recording(self._source(path))()
 
 
-def _decode(raw):
-    match raw:
-        case {
-            "version": v,
-            "scenario": inputs,
-            "events": values,
-            "controller": dict() as policy,
-            "revisions": revisions,
-        } if len(raw) == 5:
-            version(v)
-            resolved = scenario(inputs)
-            events = _events(values, resolved.scene.grid)
-            time, sequence = 0, -1
-            for event in events:
-                if event.sequence <= sequence or event.time < time:
-                    raise ValueError(
-                        "Events must increase in sequence and never decrease in time"
-                    )
-                _validate(event)
-                time, sequence = event.time, event.sequence
-            if any(event.data == "finished" for event in events[:-1]):
-                raise ValueError("Unexpected event after finished")
-            return Trace(
-                resolved,
-                events,
-                policy,
-                record(Revisions, simulator=text, controller=text)(revisions),
-            )
-    raise ValueError("Malformed trace header")
+read = _Read(records.read)
 
 
-def write(path: str | Path, trace: Trace) -> None:
-    """Persist validated deterministic evidence as UTF-8 JSON."""
-    raw = {
-        "version": 1,
-        "scenario": asdict(trace.scenario),
-        "controller": trace.controller,
-        "revisions": asdict(trace.revisions),
-        "events": list(_encode(trace.events, trace.scenario.scene.grid)),
-    }
-    _decode(raw)
-    Path(path).write_text(
-        json.dumps(raw, allow_nan=False, sort_keys=True, separators=(",", ":")) + "\n",
-        encoding="utf-8",
-    )
+@final
+@dataclass(frozen=True, slots=True)
+class _Observations:
+    """Replay delivered observations."""
+
+    _evidence: type[Evidence]
+
+    def __call__(self, trace: Trace, until: float) -> tuple[c.Observation, ...]:
+        """Replay only public deliveries through the inclusive time bound."""
+        evidence = self._evidence(trace()["scenario"]()["scene"]()["grid"])
+        return evidence.replay(trace()["events"], until)
 
 
-def read(path: str | Path) -> Trace:
-    """Load evaluator data only from the fixed version 1 schema."""
-    return _decode(records.read(path))
-
-
-def observations(trace: Trace, until: float) -> tuple[c.Observation, ...]:
-    """Project only validated, public deliveries through the inclusive time bound."""
-    number(until)
-    result = []
-    for event in trace.events:
-        if event.time > until:
-            break
-        match event.data:
-            case c.Observation() as observation:
-                _validate(event)
-                result.append(observation)
-    return tuple(result)
+observations = _Observations(Evidence)

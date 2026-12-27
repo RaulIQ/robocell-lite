@@ -13,7 +13,7 @@ from robocell_lite.geometry import cell, center, distance, local, world
 def test_a_mount_rotates_with_its_parent() -> None:
     pose = world(Pose(-1.3, 0.5, pi / 2), Pose(0.7, -0.2, -0.6))
     assert_that(
-        (pose.x, pose.y, pose.yaw),
+        (pose()["x"], pose()["y"], pose()["yaw"]),
         equal_to(pytest.approx((-1.1, 1.2, pi / 2 - 0.6))),
         "The mount did not rotate with the parent",
     )
@@ -23,7 +23,7 @@ def test_inverse_transform_restores_the_local_pose() -> None:
     parent = Pose(0.3, -1.7, 2.8)
     pose = local(parent, world(parent, Pose(-2.1, 0.7, 2.3)))
     assert_that(
-        (pose.x, pose.y, pose.yaw),
+        (pose()["x"], pose()["y"], pose()["yaw"]),
         equal_to(pytest.approx((-2.1, 0.7, 2.3))),
         "The inverse transform did not restore the local pose",
     )
@@ -31,7 +31,7 @@ def test_inverse_transform_restores_the_local_pose() -> None:
 
 def test_cell_centers_round_trip_with_a_translated_origin() -> None:
     grid = Grid(Point(-1.72, -0.42), 23, 7, 0.13)
-    indices = [(x, y) for y in range(grid.height) for x in range(grid.width)]
+    indices = [(x, y) for y in range(grid()["height"]) for x in range(grid()["width"])]
     assert_that(
         [cell(grid, center(grid, *pair)) for pair in indices],
         equal_to(indices),
@@ -250,4 +250,17 @@ def test_translating_the_range_boundary_preserves_the_cutoff(
         geometry.cast(Point(10.1, 0), 0, 0.3, (wall,)),
         equal_to(expected),
         "The translated ray did not respect the range limit",
+    )
+
+
+def test_reversing_a_wall_preserves_zero_in_the_trace() -> None:
+    start, end = Point(0, -1.7), Point(0, 0.9)
+    hits = [
+        geometry.cast(Point(0, 0), 0, 3.2, (wall,))
+        for wall in (Wall(start, end), Wall(end, start))
+    ]
+    assert_that(
+        [repr(hit) for hit in hits],
+        equal_to(["0.0", "0.0"]),
+        "The hit at the origin did not serialize as positive zero",
     )

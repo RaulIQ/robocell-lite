@@ -8,6 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from hamcrest import assert_that, contains_string
 
 from robocell_lite import contracts as c
 from robocell_lite import scenario, trace
@@ -36,11 +37,15 @@ def failure(folder):
     scene = scenario.load(corner())
     gate = c.Bend(c.Pose(2.2, 1.2, 0), 0.6, c.Point(2.4, 1.2))
     experiment = c.Experiment((c.Dropout(1.6, 2.6),), (gate,))
-    camera = replace(scene.camera, optics=replace(scene.camera.optics, rays=2))
+    camera = replace(
+        scene()["camera"], _optics=replace(scene()["camera"]()["optics"], _rays=2)
+    )
     path = folder / "loss.yaml"
     scenario.dump(
         path,
-        replace(scene, run=replace(scene.run, experiment=experiment), camera=camera),
+        replace(
+            scene, _run=replace(scene()["run"], _experiment=experiment), _camera=camera
+        ),
     )
     invoke(
         "run", folder / "original", path, "--controller", "advance:0.5", "--seed", "617"
@@ -68,7 +73,9 @@ def test_matrix_keeps_each_seed_and_configuration_in_an_isolated_run(tmp_path):
         trace.read(output / row["trial"] / "trace.json")
         for row in rows(output / "summary.csv")
     ]
-    assert [(r.scenario.run.seed, r.controller) for r in recordings] == [
+    assert [
+        (r()["scenario"]()["run"]()["seed"], r()["controller"]) for r in recordings
+    ] == [
         (seed, settings)
         for settings in ({"name": "wait"}, {"name": "advance", "speed": 0.41})
         for seed in (37, 491)
@@ -95,8 +102,8 @@ def test_a_failed_trial_replays_after_the_source_scenario_disappears(tmp_path):
     assert (
         rows(output / "summary.csv")[0]["verdict"],
         rows(replay / "episodes.csv")[0]["error"],
-        trace.read(replay / "trace.json").events,
-    ) == ("fail", "", trace.read(original / "trace.json").events), (
+        trace.read(replay / "trace.json")()["events"],
+    ) == ("fail", "", trace.read(original / "trace.json")()["events"]), (
         "Replaying a failed trial lost events or imputed a forecast"
     )
 
@@ -131,7 +138,7 @@ def test_an_invalid_scenario_does_not_hide_contact_in_the_next_trial(tmp_path):
     wall = c.Wall(c.Point(0.7, -1), c.Point(0.7, 1))
     blocked = tmp_path / "blocked.yaml"
     scenario.dump(
-        blocked, replace(original, scene=replace(original.scene, walls=(wall,)))
+        blocked, replace(original, _scene=replace(original()["scene"], _walls=(wall,)))
     )
     output = tmp_path / "runs"
     result = invoke(
@@ -172,10 +179,11 @@ def test_replay_rejects_mismatched_manifest_results(tmp_path, field, value):
 def test_invalid_benchmark_evidence_is_preserved_when_the_run_completes(tmp_path):
     original = scenario.load(corner())
     gate = c.Bend(c.Pose(1.7, 1.2, 0), 0.29, c.Point(1.7, 0.9))
-    experiment = c.Experiment(bends=(gate,))
+    experiment = c.Experiment(_bends=(gate,))
     fixture = tmp_path / "invalid.yaml"
     scenario.dump(
-        fixture, replace(original, run=replace(original.run, experiment=experiment))
+        fixture,
+        replace(original, _run=replace(original()["run"], _experiment=experiment)),
     )
     output = tmp_path / "runs"
     invoke("run", output, fixture)
@@ -189,7 +197,7 @@ def test_invalid_benchmark_evidence_is_preserved_when_the_run_completes(tmp_path
 def test_bad_geometry_cannot_be_charged_to_a_controller(tmp_path, x, reason):
     original = scenario.load(corner())
     wall = c.Wall(c.Point(x, -1), c.Point(x, 2))
-    broken = replace(original, scene=replace(original.scene, walls=(wall,)))
+    broken = replace(original, _scene=replace(original()["scene"], _walls=(wall,)))
     path = tmp_path / "broken.yaml"
     scenario.dump(path, broken)
     output = tmp_path / "runs"
@@ -207,6 +215,26 @@ def test_bad_geometry_cannot_be_charged_to_a_controller(tmp_path, x, reason):
         scenario.load(folder / "scenario.yaml"),
         (folder / "trace.json").exists(),
         good["verdict"],
-    ) == (1, "invalid", "", True, True, broken.run.seed, broken, False, "unscored"), (
-        "A broken fixture was scored, discarded or blocked the next trial"
+    ) == (
+        1,
+        "invalid",
+        "",
+        True,
+        True,
+        broken()["run"]()["seed"],
+        broken,
+        False,
+        "unscored",
+    ), "A broken fixture was scored, discarded or blocked the next trial"
+
+
+def test_replay_cannot_accept_a_duplicate_seed(tmp_path: Path) -> None:
+    original = failure(tmp_path)
+    path = original / "manifest.json"
+    path.write_text('{"seed": 900, ' + path.read_text()[1:])
+    result = invoke("replay", tmp_path / "replay", path, success=False)
+    assert_that(
+        result.stderr,
+        contains_string("Duplicate JSON field seed"),
+        "Replay did not reject an ambiguous trial seed",
     )

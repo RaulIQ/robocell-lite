@@ -5,7 +5,7 @@ After [installation](../CONTRIBUTING.md), run this from the checkout to check
 the file without starting a trial.
 
 ```sh
-python -c 'from robocell_lite.scenario import load; print(load("examples/minimal.yaml").run)'
+python -c 'from robocell_lite.scenario import load; print(load("examples/minimal.yaml")()["run"]())'
 ```
 
 Use one UTF-8 YAML document with unique string keys. Keep the field names
@@ -68,11 +68,13 @@ the trace. Export the resulting scenario to a fresh path. `dump` writes
 all defaults explicitly and replaces any file at the chosen path.
 
 ```python
-from dataclasses import replace
+from robocell_lite import records
 from robocell_lite.scenario import dump, load
 
 original = load("examples/minimal.yaml")
-effective = replace(original, run=replace(original.run, seed=827))
+settings = records.wire(original)
+settings["run"]["seed"] = 827
+effective = records.scenario(settings)
 dump("resolved.yaml", effective)
 assert load("resolved.yaml") == effective
 ```

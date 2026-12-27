@@ -43,7 +43,7 @@ Given two sightings `(s, a)` and `(t, b)`, where positions are 2D vectors,
 the constant-position rule returns `b`. The constant-velocity rule returns
 `b + (b - a) * (u - t) / (t - s)` for the forecast time `u`.
 Both wait for two samples, then emit one hypothesis per decision through
-`Action.diagnostics`. Neither claims a validated path or commands motion.
+`action()["diagnostics"]`. Neither claims a validated path or commands motion.
 
 ## Check the result
 

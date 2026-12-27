@@ -9,7 +9,8 @@ from robocell_lite.trace import read
 
 report = score(read("tests/fixtures/trace.json"))
 write("episodes.csv", report)
-print(report.verdict, report.contacts)
+episodes, contacts, verdict = report
+print(verdict, contacts)
 ```
 
 The example has one episode and an `unscored` trial verdict. The CSV contains a

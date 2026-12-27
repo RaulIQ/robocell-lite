@@ -56,8 +56,14 @@ def test_both_policies_receive_identical_observations(
         for name in ("position", "velocity")
     )
     assert_that(
-        (left.scenario, right.scenario, trace.observations(left, inputs.run.duration)),
-        equal_to((inputs, inputs, trace.observations(right, inputs.run.duration))),
+        (
+            left()["scenario"],
+            right()["scenario"],
+            trace.observations(left, inputs()["run"]()["duration"]),
+        ),
+        equal_to(
+            (inputs, inputs, trace.observations(right, inputs()["run"]()["duration"]))
+        ),
         "Changing the forecast did not preserve the scene and delivered observations",
     )
 
@@ -69,9 +75,9 @@ def test_a_hidden_stop_cannot_change_forecasts_before_reacquisition(
     def forecasts(condition: str) -> list[c.Diagnostics]:
         recording = trace.read(results / f"{condition}-{method}.json")
         return [
-            event.data
-            for event in recording.events
-            if 1 <= event.time < 2 and isinstance(event.data, c.Diagnostics)
+            event()["data"]
+            for event in recording()["events"]
+            if 1 <= event()["time"] < 2 and isinstance(event()["data"], c.Diagnostics)
         ]
 
     assert_that(

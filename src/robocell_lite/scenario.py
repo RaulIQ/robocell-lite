@@ -1,56 +1,67 @@
 """Version 1 YAML inputs and effective settings for reproducible trials."""
 
-from collections.abc import Callable, Hashable
-from dataclasses import asdict, dataclass
+from collections.abc import Callable
+from dataclasses import dataclass
 from fractions import Fraction
 from math import tau
 from pathlib import Path
 from typing import Protocol, final, override
 
 import yaml
+from yaml.constructor import SafeConstructor
 
 from robocell_lite import clock, geometry, records
 from robocell_lite.contracts import Bend, Grid, Instruction, Run, Scenario
 
-_TAGS = frozenset(
-    f"tag:yaml.org,2002:{name}"
-    for name in ("seq", "str", "int", "float", "bool", "null", "map")
+_SCALARS = frozenset(
+    (
+        "tag:yaml.org,2002:str",
+        "tag:yaml.org,2002:int",
+        "tag:yaml.org,2002:float",
+        "tag:yaml.org,2002:bool",
+        "tag:yaml.org,2002:null",
+    )
 )
+_Node = yaml.MappingNode | yaml.SequenceNode | yaml.ScalarNode
+
+
+class _Yaml(Protocol):
+    """Convert each supported kind of YAML node."""
+
+    def decode(self, node: _Node) -> object: ...
 
 
 @final
-class _Document(yaml.SafeLoader):
-    """Restrict the YAML constructors without changing other safe loads."""
+@dataclass(frozen=True, slots=True)
+class _Document(_Yaml):
+    """Decode a safe YAML graph while retaining the original key pairs."""
+
+    _source: SafeConstructor
+
+    def __call__(self, node: _Node) -> object:
+        cache = self._source.constructed_objects
+        if node not in cache:
+            cache[node] = self.decode(node)
+        return cache[node]
 
     @override
-    def construct_object(self, node: yaml.Node, deep: bool = False) -> object:
-        if node.tag not in _TAGS:
-            self.construct_undefined(node)
-        return super().construct_object(node, deep=deep)
-
-    @override
-    def construct_mapping(
-        self,
-        node: yaml.MappingNode,
-        deep: bool = False,
-    ) -> dict[Hashable, object]:
-        line = node.start_mark.line + 1
-        fields = records.Fields(
-            f"Invalid or duplicate key {{key!r}} at line {line}",
-        )
-        return dict(fields(self.construct_pairs(node, deep=deep)).items())
-
-    def __call__(self) -> object:
-        try:
-            return self.get_single_data()
-        except (LookupError, OverflowError) as error:
-            message = "Invalid YAML scalar"
-            raise ValueError(message) from error
-        finally:
-            self.dispose()
-
-
-_Document.add_constructor("tag:yaml.org,2002:map", _Document.construct_mapping)
+    def decode(self, node: _Node) -> object:
+        match node.id, node.tag:
+            case "mapping", "tag:yaml.org,2002:map":
+                fields = records.Fields(
+                    "Invalid or duplicate key {key!r} "
+                    f"at line {node.start_mark.line + 1}",
+                )
+                result: object = fields(
+                    (self(key), self(value)) for key, value in node.value
+                )
+            case "sequence", "tag:yaml.org,2002:seq":
+                result = [self(item) for item in node.value]
+            case "scalar", tag if tag in _SCALARS:
+                result = self._source.construct_object(node)
+            case _:
+                self._source.construct_undefined(node)
+        return result
 
 
 @final
@@ -61,16 +72,18 @@ class _Default:
     _path: tuple[str, ...]
     _build: Callable[[], object]
 
-    def __call__(self, data: object) -> None:
-        for name in self._path[:-1]:
-            match data:
-                case {} if name in data:
-                    data = data[name]
-                case _:
-                    return
+    def __call__(self, data: object) -> object:
         match data:
-            case dict():
-                data.setdefault(self._path[-1], self._build())
+            case {**entries}:
+                name, *rest = self._path
+                if not rest:
+                    entries.setdefault(name, self._build())
+                elif name in entries:
+                    entries[name] = _Default(tuple(rest), self._build)(
+                        entries[name],
+                    )
+                return entries
+        return data
 
 
 _defaults = (
@@ -115,7 +128,7 @@ class _Validation(_Checks):
 
     def __call__(self) -> None:
         try:
-            clock.reset(self._scenario.run, self._scenario.camera)
+            clock.reset(self._scenario()["run"], self._scenario()["camera"])
         except ValueError as error:
             if str(error).startswith("run."):
                 raise
@@ -127,46 +140,46 @@ class _Validation(_Checks):
 
     @override
     def scene(self) -> None:
-        scene = self._scenario.scene
-        grid = scene.grid
+        scene = self._scenario()["scene"]()
+        grid, robot = scene["grid"](), scene["robot"]()
         _Positive("scene.grid")(
-            width=grid.width,
-            height=grid.height,
-            resolution=grid.resolution,
+            width=grid["width"],
+            height=grid["height"],
+            resolution=grid["resolution"],
         )
-        for index, wall in enumerate(scene.walls):
-            if wall.start == wall.end:
+        for index, wall in enumerate(scene["walls"]):
+            if wall()["start"] == wall()["end"]:
                 message = f"scene.walls[{index}] must have distinct endpoints"
                 raise ValueError(message)
-        _Positive("scene.robot")(radius=scene.robot.radius)
-        _Positive("scene.robot.linear")(**asdict(scene.robot.linear))
-        _Positive("scene.robot.angular")(**asdict(scene.robot.angular))
+        _Positive("scene.robot")(radius=robot["radius"])
+        _Positive("scene.robot.linear")(**robot["linear"]())
+        _Positive("scene.robot.angular")(**robot["angular"]())
         self.target()
 
     @override
     def target(self) -> None:
-        target = self._scenario.scene.target
-        if target.radius < 0:
+        target = self._scenario()["scene"]()["target"]()
+        if target["radius"] < 0:
             message = "scene.target.radius must be nonnegative"
             raise ValueError(message)
-        if not target.marker.id.strip():
+        if not target["marker"]()["id"].strip():
             message = "scene.target.marker.id cannot be blank"
             raise ValueError(message)
-        _Script(self._scenario.run)(target.script)
+        _Script(self._scenario()["run"])(target["script"])
 
     @override
     def optics(self) -> None:
-        target = self._scenario.scene.target
-        optics = self._scenario.camera.optics
+        target = self._scenario()["scene"]()["target"]()
+        optics = self._scenario()["camera"]()["optics"]()
         for path, fov in (
-            ("scene.target.marker", target.marker.fov),
-            ("camera.optics", optics.fov),
+            ("scene.target.marker", target["marker"]()["fov"]),
+            ("camera.optics", optics["fov"]),
         ):
             if not 0 < fov <= tau:
                 message = f"{path}.fov must be in (0, 2π] radians"
                 raise ValueError(message)
-        _Positive("camera.optics")(rays=optics.rays)
-        if not 0 <= optics.minimum < optics.maximum:
+        _Positive("camera.optics")(rays=optics["rays"])
+        if not 0 <= optics["minimum"] < optics["maximum"]:
             message = (
                 "camera.optics.minimum must be nonnegative "
                 "and below camera.optics.maximum"
@@ -175,17 +188,19 @@ class _Validation(_Checks):
 
     @override
     def experiment(self) -> None:
-        run = self._scenario.run
+        run = self._scenario()["run"]()
+        experiment = run["experiment"]()
         end = 0.0
-        for index, gap in enumerate(run.experiment.dropouts):
-            if not end <= gap.start < gap.end <= run.duration:
+        for index, dropout in enumerate(experiment["dropouts"]):
+            gap = dropout()
+            if not end <= gap["start"] < gap["end"] <= run["duration"]:
                 message = (
                     f"run.experiment.dropouts[{index}] must follow earlier "
                     "intervals within the run"
                 )
                 raise ValueError(message)
-            end = gap.end
-        _Probes(self._scenario.scene.grid)(run.experiment.bends)
+            end = gap["end"]
+        _Probes(self._scenario()["scene"]()["grid"])(experiment["bends"])
 
 
 @final
@@ -196,12 +211,12 @@ class _Script:
     _run: Run
 
     def __call__(self, script: tuple[Instruction, ...]) -> None:
-        step = Fraction(str(self._run.step))
+        step = Fraction(str(self._run()["step"]))
         previous = -1.0
         for index, instruction in enumerate(script):
-            time = instruction.time
+            time = instruction()["time"]
             if (
-                not previous < time < self._run.duration
+                not previous < time < self._run()["duration"]
                 or time < 0
                 or Fraction(str(time)) % step
             ):
@@ -223,30 +238,68 @@ class _Probes:
     def __call__(self, bends: tuple[Bend, ...]) -> None:
         for index, bend in enumerate(bends):
             path = f"run.experiment.bends[{index}]"
-            _Positive(path)(width=bend.width)
+            _Positive(path)(width=bend()["width"])
             try:
-                geometry.cell(self._grid, bend.probe)
+                geometry.cell(self._grid, bend()["probe"])
             except (IndexError, OverflowError) as error:
                 message = f"{path}.probe must be inside the grid"
                 raise ValueError(message) from error
 
 
-def load(path: str | Path) -> Scenario:
+@final
+@dataclass(frozen=True, slots=True)
+class _Inputs:
+    """Resolve the settings of a single scenario before validation."""
+
+    _defaults: tuple[_Default, ...]
+
+    def __call__(self, path: str | Path) -> Scenario:
+        root = yaml.compose(
+            Path(path).read_text(encoding="utf-8"), Loader=yaml.SafeLoader
+        )
+        if not root:
+            message = "Empty YAML document"
+            raise ValueError(message)
+        try:
+            data = _Document(SafeConstructor())(root)
+        except (LookupError, OverflowError) as error:
+            message = "Invalid YAML scalar"
+            raise ValueError(message) from error
+        for default in self._defaults:
+            data = default(data)
+        return records.scenario(data)
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class _Load:
     """Load a single YAML file without advancing the simulation."""
-    try:
-        data = _Document(Path(path).read_text(encoding="utf-8"))()
-        for default in _defaults:
-            default(data)
-        scenario = records.scenario(data)
-        _Validation(scenario)()
-    except (yaml.YAMLError, ValueError, RecursionError) as error:
-        message = f"{path}: {error}"
-        raise ValueError(message) from error
-    return scenario
+
+    _inputs: _Inputs
+
+    def __call__(self, path: str | Path) -> Scenario:
+        try:
+            scenario = self._inputs(path)
+            _Validation(scenario)()
+        except (yaml.YAMLError, ValueError, RecursionError) as error:
+            message = f"{path}: {error}"
+            raise ValueError(message) from error
+        return scenario
 
 
-def dump(path: str | Path, scenario: Scenario) -> None:
+@final
+@dataclass(frozen=True, slots=True)
+class _Export:
     """Write all resolved inputs, including the effective seed."""
-    Path(path).write_text(
-        yaml.safe_dump(asdict(scenario), sort_keys=False), encoding="utf-8"
-    )
+
+    _encoding: str
+
+    def __call__(self, path: str | Path, scenario: Scenario) -> None:
+        Path(path).write_text(
+            yaml.safe_dump(records.wire(scenario), sort_keys=False),
+            encoding=self._encoding,
+        )
+
+
+load = _Load(_Inputs(_defaults))
+dump = _Export("utf-8")
