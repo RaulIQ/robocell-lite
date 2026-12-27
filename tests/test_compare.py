@@ -7,6 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from hamcrest import assert_that, equal_to
 
 from robocell_lite import compare, trace
 from robocell_lite import contracts as c
@@ -443,4 +444,15 @@ def test_duplicate_fields_cannot_hide_evidence(tmp_path, key, duplicate):
     result = preflight(path)
     assert (result.returncode, "Duplicate" in result.stderr) == (2, True), (
         "Preflight accepted a repeated field"
+    )
+
+
+def test_malformed_trial_cannot_discard_completed_comparisons(tmp_path: Path) -> None:
+    data = bundle(tmp_path)
+    data["trials"].append([])
+    result = run(tmp_path, data)
+    assert_that(
+        (result["summary"][0]["n"], "error" in result["trials"][1]),
+        equal_to((1, True)),
+        "The report did not retain both valid and malformed trials",
     )
