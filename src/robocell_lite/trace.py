@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import final
 
 from . import contracts as c
+from . import records
 from .records import (
     command,
     diagnostics,
@@ -231,29 +232,9 @@ def write(path: str | Path, trace: Trace) -> None:
     )
 
 
-def _finite(value):
-    return number(float(value))
-
-
-def _object(pairs):
-    values = {}
-    for key, value in pairs:
-        if key in values:
-            raise ValueError(f"Duplicate trace field {key}")
-        values[key] = value
-    return values
-
-
 def read(path: str | Path) -> Trace:
     """Load evaluator data only from the fixed version 1 schema."""
-    return _decode(
-        json.loads(
-            Path(path).read_text(encoding="utf-8"),
-            object_pairs_hook=_object,
-            parse_constant=_finite,
-            parse_float=_finite,
-        )
-    )
+    return _decode(records.read(path))
 
 
 def observations(trace: Trace, until: float) -> tuple[c.Observation, ...]:

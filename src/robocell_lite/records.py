@@ -1,5 +1,7 @@
 """Decode fully resolved records from plain JSON or YAML values."""
 
+import json
+from pathlib import Path
 from sys import float_info
 
 from . import contracts as c
@@ -11,6 +13,29 @@ def number(value):
             if abs(value) <= float_info.max:
                 return value
     raise ValueError("expected a finite number")
+
+
+def _finite(value):
+    return number(float(value))
+
+
+def _object(pairs):
+    values = {}
+    for key, value in pairs:
+        if key in values:
+            raise ValueError(f"Duplicate JSON field {key}")
+        values[key] = value
+    return values
+
+
+def read(path: str | Path):
+    """Reject duplicate fields and non-finite numbers throughout a recording or manifest."""
+    return json.loads(
+        Path(path).read_text(encoding="utf-8"),
+        object_pairs_hook=_object,
+        parse_constant=_finite,
+        parse_float=_finite,
+    )
 
 
 def integer(value):
