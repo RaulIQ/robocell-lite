@@ -28,3 +28,9 @@ jobs:
       - run: ruff check .
       - run: ruff format --check .
       - run: python -m pytest
+      - name: Verify pytest-eo installation and collection
+        if: matrix.python == '3.14'
+        run: |
+          python -m venv .venv-eo
+          .venv-eo/bin/python -m pip install --group eo -e .
+          .venv-eo/bin/python -m pytest --eo -o required_plugins=pytest-eo==0.7.0 -o python_files= -q --collect-only
