@@ -33,10 +33,10 @@ def _commands(recording):
     return actions
 
 
-def _check(lite, full):
+def _check(lite, full, commands):
     if _events(lite, c.Observation) != _events(full, c.Observation):
         raise ValueError("Controller inputs differ during preflight")
-    for (_, a), (_, b) in zip(_commands(lite), _commands(full), strict=True):
+    for (_, a), (_, b) in zip(*commands, strict=True):
         if max(abs(a.linear - b.linear), abs(a.angular - b.angular)) > 1e-9:
             raise ValueError("Commands differ during preflight")
 
@@ -136,53 +136,72 @@ def _outcomes(result):
     ]
 
 
-def _pair(root, pair, synthetic, approved=None, cases=None):
-    row = {}
-    try:
-        for side in ("lite", "robocell"):
-            row[side] = {"path": records.text(pair[side])}
-        recordings = []
-        for side in ("lite", "robocell"):
-            recording = trace.read(root / row[side]["path"])
-            recordings.append(recording)
-            result = metrics.score(recording)
-            row[side].update(
-                seed=recording.scenario.run.seed,
-                controller=recording.controller,
-                revision=recording.revisions.simulator,
-                controller_revision=recording.revisions.controller,
-                contacts=result.contacts,
-                verdict=result.verdict,
-                recovery=_outcomes(result),
-            )
-        lite, full = recordings
-        if any(data["verdict"] == "invalid" for data in row.values()):
-            raise ValueError("Invalid trial")
-        if any(
-            data[key].strip() in {"", "unknown"}
-            for data in row.values()
-            for key in ("controller_revision", "revision")
-        ):
+def _read(path, data, synthetic):
+    recording = trace.read(path)
+    data.update(
+        seed=recording.scenario.run.seed,
+        controller=recording.controller,
+        revision=recording.revisions.simulator,
+        controller_revision=recording.revisions.controller,
+    )
+    result = metrics.score(recording)
+    data.update(
+        contacts=result.contacts, verdict=result.verdict, recovery=_outcomes(result)
+    )
+    if result.verdict == "invalid":
+        raise ValueError("Invalid trial")
+    for key in ("controller_revision", "revision"):
+        if data[key].strip() in {"", "unknown"}:
             raise ValueError("Missing source revision")
-        if not synthetic and any(
-            data[key].startswith("synthetic")
-            for data in row.values()
-            for key in ("controller_revision", "revision")
-        ):
+        if not synthetic and data[key].startswith("synthetic"):
             raise ValueError("Synthetic revisions cannot be used as live evidence")
+    return recording
+
+
+def _pair(root, pair, synthetic, preflight, approved=None, cases=None):
+    row = {}
+    if isinstance(pair, dict) and "case" in pair:
+        row["case"] = pair["case"]
+    recordings = []
+    commands = []
+    paths = []
+    for side in ("lite", "robocell"):
+        data = {}
+        row[side] = data
+        try:
+            data["path"] = records.text(pair[side])
+            path = root / data["path"]
+            paths.append(path)
+            recording = _read(path, data, synthetic)
+            recordings.append(recording)
+            commands.append(_commands(recording))
+        except (OSError, ValueError, TypeError, KeyError, ArithmeticError) as error:
+            data["error"] = str(error)
+            row["error"] = "Incomplete or invalid recording"
+    if "error" in row:
+        return row
+    lite, full = recordings
+    try:
+        if paths[0].samefile(paths[1]):
+            raise ValueError("A pair cannot use the same file twice")
+        if lite == full:
+            raise ValueError("A pair cannot compare duplicate recordings")
         if lite.scenario != full.scenario or _policy(row["lite"]) != _policy(
             row["robocell"]
         ):
             raise ValueError(
                 "Scenarios, seeds, controller settings or revisions differ"
             )
+        layout = replace(lite.scenario, run=replace(lite.scenario.run, seed=0))
         if approved is None:
-            _check(lite, full)
+            _check(lite, full, commands)
+            preflight.add(layout)
         else:
+            if not synthetic and layout in preflight:
+                raise ValueError("Live evaluation cannot reuse a preflight scenario")
             row["case"] = records.text(pair["case"])
             if _identity(row) not in approved:
                 raise ValueError("No matching command check")
-            layout = replace(lite.scenario, run=replace(lite.scenario.run, seed=0))
             design = layout, lite.revisions.simulator, full.revisions.simulator
             if cases.get(row["case"], design) != design:
                 raise ValueError("A case cannot mix scenarios or simulator revisions")
@@ -273,7 +292,8 @@ def report(path: Path):
     """Retain every attempted comparison, including unmatched or invalid runs."""
     data = json.loads(path.read_text(encoding="utf-8"))
     synthetic = records.flag(data["synthetic"])
-    checks = [_pair(path.parent, pair, synthetic) for pair in data["checks"]]
+    preflight = set()
+    checks = [_pair(path.parent, pair, synthetic, preflight) for pair in data["checks"]]
     approved = (
         set()
         if any("error" in row for row in checks)
@@ -281,7 +301,8 @@ def report(path: Path):
     )
     cases = {}
     trials = [
-        _pair(path.parent, pair, synthetic, approved, cases) for pair in data["trials"]
+        _pair(path.parent, pair, synthetic, preflight, approved, cases)
+        for pair in data["trials"]
     ]
     if not trials or not checks:
         raise ValueError("Expected command checks and trial pairs")

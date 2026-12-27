@@ -203,3 +203,91 @@ def test_repeated_seed_cannot_inflate_sample_size(tmp_path):
     assert ("error" in result["trials"][1], result["summary"][0]["n"]) == (True, 1), (
         "Duplicate pairs inflated the sample count"
     )
+
+
+@pytest.mark.parametrize("stage", ["checks", "trials"])
+@pytest.mark.parametrize("alias", ["direct", "hardlink", "symlink"])
+def test_a_trace_cannot_validate_itself(tmp_path, stage, alias):
+    data = bundle(tmp_path)
+    source = tmp_path / "lite.json"
+    link = tmp_path / "alias.json"
+    if alias == "hardlink":
+        link.hardlink_to(source)
+    if alias == "symlink":
+        link.symlink_to(source)
+    data[stage][0]["robocell"] = source.name if alias == "direct" else link.name
+    assert "same file" in run(tmp_path, data)[stage][0]["error"], (
+        "One recording supplied both sides"
+    )
+
+
+def test_live_trials_cannot_reuse_preflight_evidence(tmp_path):
+    data = bundle(tmp_path)
+    data["synthetic"] = False
+    for name in ("lite", "full"):
+        path = tmp_path / f"{name}.json"
+        old = trace.read(path)
+        trace.write(path, replace(old, revisions=trace.Revisions(name, "test")))
+    assert "preflight" in run(tmp_path, data)["trials"][0]["error"], (
+        "The preflight entered held-out results"
+    )
+
+
+@pytest.mark.parametrize("failure", ["absent", "corrupt"])
+def test_bad_lite_trace_cannot_erase_the_full_system_result(tmp_path, failure):
+    data = bundle(tmp_path)
+    data["trials"][0]["lite"] = "bad.json"
+    if failure == "corrupt":
+        (tmp_path / "bad.json").write_text("bad")
+    row = run(tmp_path, data)["trials"][0]
+    full = row["robocell"]
+    assert (
+        row["case"],
+        row["lite"]["path"],
+        bool(row["lite"]["error"]),
+        full["path"],
+        full["seed"],
+        full["revision"],
+        full["contacts"],
+    ) == ("synthetic-bend", "bad.json", True, "full.json", 284, "synthetic-full", 1), (
+        "Partial trial lost valid evidence"
+    )
+
+
+@pytest.mark.parametrize("side", ["lite", "robocell"])
+def test_a_missing_decision_invalidates_the_trial(tmp_path, side):
+    data = bundle(tmp_path)
+    path = tmp_path / data["trials"][0][side]
+    old = trace.read(path)
+    trace.write(
+        tmp_path / "missing.json", replace(old, events=old.events[:2] + old.events[3:])
+    )
+    data["trials"][0][side] = "missing.json"
+    result = run(tmp_path, data)
+    assert ("commands" in result["trials"][0][side]["error"], result["summary"]) == (
+        True,
+        [],
+    ), "An incomplete loop entered the summary"
+
+
+def test_distinct_held_out_scenarios_allow_different_commands(tmp_path):
+    data = bundle(tmp_path)
+    data["synthetic"] = False
+    for side in ("lite", "robocell"):
+        path = tmp_path / data["checks"][0][side]
+        recording = replace(trace.read(path), revisions=trace.Revisions(side, "test"))
+        trace.write(path, recording)
+        camera = replace(recording.scenario.camera, mount=c.Pose(1, 1, 1))
+        events = list(recording.events)
+        if side == "robocell":
+            events[2] = replace(events[2], data=c.Command(0, 0.2))
+        trial = replace(
+            recording,
+            scenario=replace(recording.scenario, camera=camera),
+            events=tuple(events),
+        )
+        data["trials"][0][side] = f"held-{side}.json"
+        trace.write(tmp_path / f"held-{side}.json", trial)
+    assert run(tmp_path, data)["summary"][0]["n"] == 1, (
+        "Different commands prevented closed-loop comparison"
+    )

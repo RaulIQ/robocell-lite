@@ -91,7 +91,12 @@ points to a `lite` and a `robocell` trace. A trial also supplies a stable
 `case` label. Use a [batch](batch.md) trial's `trace.json` or the trace
 from a Python controller with explicit revisions. Store all controller
 parameters in the trace. Unknown revisions invalidate a comparison.
-Use separate check and evaluation files for real experiments.
+Use distinct recordings for the two sides. A file alias or duplicate
+recording cannot count as a pair. Live trials must use scenarios held out
+from the command checks. Changing only the seed does not suffice.
+Both controllers must issue one command on every nonterminal tick.
+Closed-loop commands may diverge. When one trace fails validation the
+other side retains its own result, path and available provenance.
 
 ```sh
 python -m robocell_lite.compare runs/paired/pairs.json > runs/paired/report.json
