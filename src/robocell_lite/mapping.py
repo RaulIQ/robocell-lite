@@ -7,11 +7,21 @@ leave the robot footprint disconnected from mapped free space until another
 viewpoint reveals the gap. Never assume cells under the robot are free.
 """
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 from math import cos, floor, inf, isfinite, sin, ulp
-from typing import final
+from typing import TypedDict, final
 
-from robocell_lite.contracts import Grid, Map, Optics, Ray, Scan
+from robocell_lite.contracts import Grid, Map, Optics, Scan
+
+
+@final
+class _Snapshot(TypedDict):
+    """Mapping state at the last accepted scan."""
+
+    map: Map
+    optics: Optics
+    captured: float
 
 
 @final
@@ -19,14 +29,30 @@ from robocell_lite.contracts import Grid, Map, Optics, Ray, Scan
 class Coverage:
     """Immutable occupancy snapshot and scan ordering for one episode."""
 
-    map: Map
-    optics: Optics
-    captured: float
+    _map: Map
+    _optics: Optics
+    _captured: float
+
+    def __call__(self) -> _Snapshot:
+        """Return a detached view of the current occupancy and scan time."""
+        return {
+            "map": self._map,
+            "optics": self._optics,
+            "captured": self._captured,
+        }
 
 
-def reset(grid: Grid, optics: Optics) -> Coverage:
-    """Begin with no measurements, including under the robot."""
-    return Coverage(Map(grid, (-1,) * (grid.width * grid.height)), optics, -1)
+@final
+@dataclass(frozen=True, slots=True)
+class _Reset:
+    """Initial map with no measurements, including under the robot."""
+
+    _unknown: int
+
+    def __call__(self, grid: Grid, optics: Optics) -> Coverage:
+        bounds = grid()
+        cells = (self._unknown,) * (bounds["width"] * bounds["height"])
+        return Coverage(Map(grid, cells), optics, -1)
 
 
 @final
@@ -69,6 +95,8 @@ class _Axis:
 
 
 _Pair = tuple[float, float]
+_Size = tuple[int, int]
+_Crossing = tuple[int, float, int]
 
 
 @final
@@ -76,14 +104,13 @@ _Pair = tuple[float, float]
 class _Clip:
     """Intersect the sensor range with the two grid slabs."""
 
-    _grid: Grid
+    _size: _Size
     _origin: _Pair
     _direction: _Pair
 
     def __call__(self, start: float, end: float) -> _Pair:
-        sizes = self._grid.width, self._grid.height
         for origin, direction, size in zip(
-            self._origin, self._direction, sizes, strict=True
+            self._origin, self._direction, self._size, strict=True
         ):
             if direction:
                 near, far = -origin / direction, (size - origin) / direction
@@ -96,34 +123,87 @@ class _Clip:
 
 @final
 @dataclass(frozen=True, slots=True)
+class _Advance:
+    """Next crossing for an axis that has reached the current boundary."""
+
+    _tolerance: float
+
+    def __call__(
+        self,
+        axis: _Crossing,
+        distance: float,
+        origin: float,
+        direction: float,
+    ) -> _Crossing:
+        index, boundary, step = axis
+        if boundary > distance + self._tolerance:
+            return axis
+        index += step
+        return index, (index + (step > 0) - origin) / direction, step
+
+
+@final
+@dataclass(frozen=True, slots=True)
 class _Path:
     """Cross both boundaries together at a corner to skip side cells."""
 
-    _grid: Grid
+    _size: _Size
     _origin: _Pair
     _direction: _Pair
     _tolerance: float
 
-    def __call__(self, cells: list[int], start: float, end: float) -> None:
-        x, y = self._origin
-        dx, dy = self._direction
+    def __call__(self, start: float, end: float) -> Iterator[int]:
         axis = _Axis(start, _Edge(self._tolerance))
-        column, vertical, right = axis(x, dx)
-        row, horizontal, up = axis(y, dy)
-        width = self._grid.width
-        while 0 <= column < width and 0 <= row < self._grid.height:
-            index = row * width + column
-            if cells[index] == -1:
-                cells[index] = 0
-            crossing = min(vertical, horizontal)
+        advance = _Advance(self._tolerance)
+        column, row = (
+            axis(self._origin[0], self._direction[0]),
+            axis(self._origin[1], self._direction[1]),
+        )
+        while 0 <= column[0] < self._size[0] and 0 <= row[0] < self._size[1]:
+            yield row[0] * self._size[0] + column[0]
+            crossing = min(column[1], row[1])
             if crossing >= end - self._tolerance:
                 break
-            if vertical <= crossing + self._tolerance:
-                column += right
-                vertical = (column + (right > 0) - x) / dx
-            if horizontal <= crossing + self._tolerance:
-                row += up
-                horizontal = (row + (up > 0) - y) / dy
+            column = advance(
+                column,
+                crossing,
+                self._origin[0],
+                self._direction[0],
+            )
+            row = advance(row, crossing, self._origin[1], self._direction[1])
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class _Endpoint:
+    """Half-open grid cell occupied by a measured hit."""
+
+    _size: _Size
+    _origin: _Pair
+    _direction: _Pair
+    _edge: _Edge
+
+    def __call__(self, cells: list[int], end: float) -> None:
+        column = floor(self._edge(self._origin[0] + self._direction[0] * end))
+        row = floor(self._edge(self._origin[1] + self._direction[1] * end))
+        width, height = self._size
+        if 0 <= column < width and 0 <= row < height:
+            cells[row * width + column] = 100
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class _Direction:
+    """Unit vector with numerical noise removed on cardinal axes."""
+
+    _tolerance: float
+
+    def __call__(self, angle: float) -> _Pair:
+        dx, dy = cos(angle), sin(angle)
+        return (
+            0 if abs(dx) <= self._tolerance else dx,
+            0 if abs(dy) <= self._tolerance else dy,
+        )
 
 
 @final
@@ -131,30 +211,34 @@ class _Path:
 class _Beam:
     """Mark the measured endpoint before exposing free space."""
 
-    _grid: Grid
+    _size: _Size
     _origin: _Pair
+    _rounding: float
     _minimum: float
 
-    def __call__(self, cells: list[int], angle: float, ray: Ray) -> None:
-        grid, (x, y) = self._grid, self._origin
-        dx, dy = cos(angle), sin(angle)
-        dx = 0 if abs(dx) <= 8 * ulp(1.0) else dx
-        dy = 0 if abs(dy) <= 8 * ulp(1.0) else dy
-        start = self._minimum / grid.resolution
-        end = ray.distance / grid.resolution
-        tolerance = (
-            16 * ulp(max(abs(x), abs(y), end, 1))
-            + 2 * max(ulp(grid.origin.x), ulp(grid.origin.y)) / grid.resolution
+    def __call__(
+        self,
+        cells: list[int],
+        angle: float,
+        end: float,
+        status: str,
+    ) -> None:
+        direction = _direction(angle)
+        x, y = self._origin
+        tolerance = 16 * ulp(max(abs(x), abs(y), end, 1)) + self._rounding
+        if status == "hit":
+            _Endpoint(self._size, self._origin, direction, _Edge(tolerance))(
+                cells,
+                end,
+            )
+        start, end = _Clip(self._size, self._origin, direction)(
+            self._minimum,
+            end,
         )
-        if ray.status == "hit":
-            edge = _Edge(tolerance)
-            column = floor(edge(x + dx * end))
-            row = floor(edge(y + dy * end))
-            if 0 <= column < grid.width and 0 <= row < grid.height:
-                cells[row * grid.width + column] = 100
-        start, end = _Clip(grid, self._origin, (dx, dy))(start, end)
         if start < end - tolerance:
-            _Path(grid, self._origin, (dx, dy), tolerance)(cells, start, end)
+            path = _Path(self._size, self._origin, direction, tolerance)
+            for index in path(start, end):
+                cells[index] = max(cells[index], 0)
 
 
 @final
@@ -166,34 +250,68 @@ class _Update:
     _optics: Optics
 
     def __call__(self, cells: list[int], scan: Scan) -> None:
-        grid, pose, optics = self._grid, scan.stamp.pose, self._optics
-        origin = (
-            (pose.x - grid.origin.x) / grid.resolution,
-            (pose.y - grid.origin.y) / grid.resolution,
+        grid, pose, optics = (
+            self._grid(),
+            scan()["stamp"]()["pose"](),
+            self._optics(),
         )
-        beam = _Beam(grid, origin, optics.minimum)
-        for ray in scan.rays:
-            if ray.status in {"blind", "invalid"}:
+        origin, scale = grid["origin"](), grid["resolution"]
+        beam = _Beam(
+            (grid["width"], grid["height"]),
+            (
+                (pose["x"] - origin["x"]) / scale,
+                (pose["y"] - origin["y"]) / scale,
+            ),
+            2 * max(ulp(origin["x"]), ulp(origin["y"])) / scale,
+            optics["minimum"] / scale,
+        )
+        for angle, distance, status in _Rays(self._optics)(scan):
+            beam(cells, pose["yaw"] + angle, distance / scale, status)
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class _Rays:
+    """Usable depth measurements within the configured sensor range."""
+
+    _optics: Optics
+
+    def __call__(self, scan: Scan) -> Iterator[tuple[float, float, str]]:
+        optics = self._optics()
+        for ray in scan()["rays"]:
+            data = ray()
+            if data["status"] in {"blind", "invalid"}:
                 continue
-            valid = optics.minimum <= ray.distance <= optics.maximum
-            if not (valid and isfinite(ray.angle)):
+            valid = optics["minimum"] <= data["distance"] <= optics["maximum"]
+            if not (valid and isfinite(data["angle"])):
                 message = "Depth ray is outside the configured range"
                 raise ValueError(message)
-            beam(cells, pose.yaw + ray.angle, ray)
+            yield data["angle"], data["distance"], data["status"]
 
 
-def integrate(coverage: Coverage, scan: Scan) -> Coverage:
-    """Integrate one delivered scan in strictly increasing capture order."""
-    stamp = scan.stamp
-    if not (
-        0 <= stamp.captured <= stamp.delivered < inf
-        and stamp.captured > coverage.captured
-    ):
-        message = "Depth scan has invalid or out-of-order capture time"
-        raise ValueError(message)
-    prior = coverage.map
-    cells = list(prior.cells)
-    _Update(prior.grid, coverage.optics)(cells, scan)
-    snapshot = tuple(cells)
-    result = prior if snapshot == prior.cells else Map(prior.grid, snapshot)
-    return Coverage(result, coverage.optics, stamp.captured)
+@final
+@dataclass(frozen=True, slots=True)
+class _Integrate:
+    """One delivered scan in strictly increasing capture order."""
+
+    _epoch: float
+
+    def __call__(self, coverage: Coverage, scan: Scan) -> Coverage:
+        stamp, state = scan()["stamp"](), coverage()
+        if not (
+            self._epoch <= stamp["captured"] <= stamp["delivered"] < inf
+            and stamp["captured"] > state["captured"]
+        ):
+            message = "Depth scan has invalid or out-of-order capture time"
+            raise ValueError(message)
+        old = state["map"]()
+        cells = list(old["cells"])
+        _Update(old["grid"], state["optics"])(cells, scan)
+        new = tuple(cells)
+        result = state["map"] if new == old["cells"] else Map(old["grid"], new)
+        return Coverage(result, state["optics"], stamp["captured"])
+
+
+_direction = _Direction(8 * ulp(1.0))
+reset = _Reset(-1)
+integrate = _Integrate(0)
