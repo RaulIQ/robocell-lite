@@ -251,3 +251,16 @@ def test_translating_the_range_boundary_preserves_the_cutoff(
         equal_to(expected),
         "The translated ray did not respect the range limit",
     )
+
+
+def test_reversing_a_wall_preserves_zero_in_the_trace() -> None:
+    start, end = Point(0, -1.7), Point(0, 0.9)
+    hits = [
+        geometry.cast(Point(0, 0), 0, 3.2, (wall,))
+        for wall in (Wall(start, end), Wall(end, start))
+    ]
+    assert_that(
+        [repr(hit) for hit in hits],
+        equal_to(["0.0", "0.0"]),
+        "The hit at the origin did not serialize as positive zero",
+    )
