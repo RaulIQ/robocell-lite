@@ -37,7 +37,7 @@ PY
 
 The wall hides the marker initially. Waiting produces `wait [] 0`. Moving at a requested 0.5 m/s reveals the passage and produces `advance [1.2] 0`. The list shows the first detection time in seconds. Neither run has a contact. The episode CSVs have only headers because neither controller loses a previously seen marker.
 
-See [scenario settings](docs/scenarios.md), [trace replay](docs/trace.md), [scoring](docs/metrics.md), [offline viewing](docs/viewer.md) and [development checks](CONTRIBUTING.md).
+See [scenario settings](docs/scenarios.md), [trace replay](docs/trace.md), [scoring](docs/metrics.md), [offline viewing](docs/viewer.md), [batch experiments](docs/batch.md) and [development checks](CONTRIBUTING.md).
 
 ## Why build it?
 
