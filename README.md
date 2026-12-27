@@ -1,11 +1,13 @@
 # RoboCell Lite
 
-RoboCell Lite is a headless 2D environment for studying how a mobile robot
-predicts a moving target's trajectory and finds it again after losing sight
-of it. Like Gym, it lets you reset a controlled world, try an algorithm and
-measure what changes. Lite has its own Python interface and runs independently
-of Gym, RoboCell, ROS 2, Nav2, RTAB-Map, MuJoCo and Docker.
+RoboCell Lite is a general-purpose, headless 2D environment for studying
+mobile robotics algorithms. Like Gymnasium, it lets you reset a simulated
+world, take actions and compare outcomes under controlled conditions. Lite
+has its own Python API and runs independently of Gymnasium, RoboCell, ROS 2,
+Nav2, RTAB-Map, MuJoCo and Docker.
 
+The first example asks how a robot can predict a moving target's trajectory
+and find it again after losing sight of it.
 A robot that waits at a corner may never see the target. Moving changes its
 view and the map it can build. Use a closed-loop trial to study that feedback.
 To isolate prediction error, compare forecasts from the same observations.
@@ -98,6 +100,12 @@ commands and reasons for misses are private. The API assumes cooperative code.
 
 Use [YAML scenarios](docs/scenarios.md) in metres, seconds and radians.
 World +x points right and +y up. Yaw increases counterclockwise from +x.
+
+Define each wall in `scene.walls` by its `start` and `end` coordinates. In
+the [straight corridor](scenarios/corridor.yaml), parallel walls at y = −1 m
+and y = 1 m set a width of 2 m. Join endpoints to form a [turn](scenarios/bend.yaml)
+or leave openings for side passages at a [junction](scenarios/junction-hidden.yaml).
+Add interior segments to outline obstacles.
 
 | Model | What you can vary | Assumptions |
 | --- | --- | --- |

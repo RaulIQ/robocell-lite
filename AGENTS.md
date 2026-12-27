@@ -1,12 +1,12 @@
 # Working on RoboCell Lite
 
-Read [README.md](README.md) as the project specification. Lite is a small,
-independent, headless environment for experiments on target trajectory
-prediction and recovery under partial observation. Prioritize testable
-research questions, reproducibility and computational cost. Add a model,
-tool or dependency only when the experiment requires it. Keep robotics
-middleware and platform adapters outside Lite. Avoid copying production
-algorithms into the simulator.
+Read [README.md](README.md) as the project specification. Lite is a
+general-purpose, headless 2D environment for studying mobile robotics
+algorithms. The first example explores target trajectory prediction and
+recovery under partial observation. Prioritize testable research questions,
+reproducibility and computational cost. Add a model, tool or dependency only
+when the experiment requires it. Keep robotics middleware and platform
+adapters outside Lite. Avoid copying production algorithms into the simulator.
 
 ## Preserve the experiment
 
