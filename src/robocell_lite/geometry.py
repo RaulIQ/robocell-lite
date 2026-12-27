@@ -1,7 +1,7 @@
 """Planar frames, half-open grid cells and closed wall segments in world metres."""
 
 from decimal import Decimal
-from math import cos, floor, hypot, inf, sin, ulp
+from math import cos, floor, hypot, inf, isclose, sin, ulp
 
 from .contracts import Grid, Point, Pose, Wall
 
@@ -91,7 +91,10 @@ def cast(
         if a > 0 and b > 0 or a < 0 and b < 0:
             continue
         if a and b:
-            hit = (x * v - y * u) / (b - a)
+            left, right = x * v, y * u
+            if isclose(left, right, rel_tol=8 * ulp(1.0)):
+                return 0.0
+            hit = (left - right) / (b - a)
         elif a:
             hit = c * u + s * v
         elif b:

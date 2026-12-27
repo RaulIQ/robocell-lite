@@ -143,3 +143,10 @@ def test_decimal_edge_does_not_round_down_to_the_preceding_cell():
 def test_an_oblique_ray_starting_on_a_wall_hits_it_immediately():
     wall = Wall(Point(-1, -1), Point(3, 3))
     assert cast(Point(0, 0), 2, 4, (wall,)) == 0, "A wall at the ray origin was missed"
+
+
+@pytest.mark.parametrize("offset,expected", [(-1e-10, 1e-10), (0, 0), (1e-10, inf)])
+def test_a_slanted_wall_at_the_ray_origin_survives_roundoff(offset, expected):
+    wall = Wall(Point(-1, -1), Point(2, 1))
+    hit = cast(Point(-0.7 + offset, -0.8), 0, 4, (wall,))
+    assert hit == pytest.approx(expected, abs=1e-15), "Wall distance lost precision"
