@@ -1,7 +1,10 @@
 # Does Lite agree with RoboCell?
 
 **Live comparison blocked.** [Issue #16](https://github.com/RaulIQ/robocell-lite/issues/16)
-needs a compatible external controller adapter and paired recordings.
+needs matched command checks and independent paired recordings.
+The [controller adapter](https://github.com/RaulIQ/robocell/pull/300)
+and [ROS replay work](https://github.com/RaulIQ/robocell/issues/301)
+live in RoboCell.
 [The inspected RoboCell revision](https://github.com/RaulIQ/robocell/tree/04dc1c4cec5e8ac54f894e7611e95c7e3181cac4)
 has a [within-system comparison](https://github.com/RaulIQ/robocell/blob/04dc1c4cec5e8ac54f894e7611e95c7e3181cac4/docs/following/protocol.md).
 No paired measurements, calibration estimates or resource savings are available.
@@ -51,6 +54,36 @@ adapter revision in the full simulator revision string.
    one command per nonterminal tick. The absolute tolerance on each command
    component is 10⁻⁹ in its own units. Fix any mismatch before running
    closed-loop trials.
+
+### Check commands before running trials
+
+Save a manifest beside the two recordings. For example, use the following
+`checks.json` for one real calibration replay. Set `synthetic` to true for
+invented fixtures. Supply at least one check and omit `trials` or leave it
+empty.
+
+```json
+{
+  "synthetic": false,
+  "checks": [{"lite": "corridor.json", "robocell": "ros-corridor.json"}]
+}
+```
+
+```sh
+python -m robocell_lite.compare --preflight checks.json
+```
+
+Each recording needs the resolved scenario, seed, controller settings and
+source revisions. Record every observation, followed at the same timestamp
+by its command except on the terminal tick. End with the terminal observation
+and `finished` at the scenario duration. The check accepts streams without
+world measurements. It prints per-side observation and command counts for
+valid streams and exits with a nonzero status on any error.
+
+Matching commands establish agreement only for the recorded inputs and
+interfaces. ROS replay of the same controller cannot establish Nav2
+equivalence or closed-loop transfer. The ordinary report still requires
+trial pairs with world measurements and rechecks the supplied command pairs.
 
 ## Freeze the experiment before looking at results
 

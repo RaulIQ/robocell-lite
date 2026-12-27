@@ -1,6 +1,8 @@
 """Paired validation uses synthetic evidence only."""
 
 import json
+import subprocess
+import sys
 from dataclasses import replace
 from pathlib import Path
 
@@ -290,4 +292,134 @@ def test_distinct_held_out_scenarios_allow_different_commands(tmp_path):
         trace.write(tmp_path / f"held-{side}.json", trial)
     assert run(tmp_path, data)["summary"][0]["n"] == 1, (
         "Different commands prevented closed-loop comparison"
+    )
+
+
+def checks(folder):
+    data = bundle(folder)
+    del data["trials"]
+    for path in folder.glob("*.json"):
+        recording = trace.read(path)
+        public = tuple(
+            e
+            for e in recording.events
+            if isinstance(e.data, (c.Observation, c.Command)) or e.data == "finished"
+        )
+        trace.write(path, replace(recording, events=public))
+    path = folder / "checks.json"
+    path.write_text(json.dumps(data))
+    return path
+
+
+def preflight(path):
+    return subprocess.run(
+        [sys.executable, "-m", "robocell_lite.compare", "--preflight", path],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+
+
+@pytest.mark.parametrize(("delta", "status"), [(1e-9, 0), (1.01e-9, 1)])
+def test_standalone_checks_compare_commands_without_truth(tmp_path, delta, status):
+    manifest = checks(tmp_path)
+    path = tmp_path / "full.json"
+    full = trace.read(path)
+    command = replace(full.events[1], data=c.Command(delta, -delta))
+    trace.write(path, replace(full, events=(full.events[0], command, *full.events[2:])))
+    result = preflight(manifest)
+    report = json.loads(result.stdout)
+    row = report["checks"][0]
+    assert (
+        result.returncode,
+        row["robocell"]["commands"],
+        row["lite"]["observations"],
+        "error" in row,
+        "verdict" in row["lite"],
+        "trials" in report,
+    ) == (status, 3, 4, bool(status), False, False), (
+        "The command check gave a wrong result"
+    )
+
+
+@pytest.mark.parametrize(
+    "order",
+    [
+        (0, 1, 4, 5, 6, 7),
+        (0, 1, 2, 3, 2, 3, 4, 5, 6, 7),
+        (0, 1, 1, 2, 3, 4, 5, 6, 7),
+        (1, 0, 2, 3, 4, 5, 6, 7),
+        (0, 1, 2, 3, 4, 5, 7),
+        (0, 1, 2, 3, 4, 5, 6),
+    ],
+)
+def test_identical_broken_streams_cannot_agree(tmp_path, order):
+    manifest = checks(tmp_path)
+    for name in ("lite.json", "full.json"):
+        path = tmp_path / name
+        recording = trace.read(path)
+        events = tuple(
+            replace(recording.events[i], sequence=j) for j, i in enumerate(order)
+        )
+        trace.write(path, replace(recording, events=events))
+    assert "error" in compare.report(manifest, preflight=True)["checks"][0], (
+        "A broken exchange passed preflight"
+    )
+
+
+def test_standalone_checks_require_provenance(tmp_path):
+    manifest = checks(tmp_path)
+    path = tmp_path / "full.json"
+    trace.write(path, replace(trace.read(path), revisions=trace.Revisions()))
+    assert "error" in compare.report(manifest, preflight=True)["checks"][0], (
+        "Unknown revisions passed preflight"
+    )
+
+
+def test_preflight_cannot_silently_discard_trials():
+    with pytest.raises(ValueError, match="trials"):
+        compare.report(samples(), preflight=True)
+
+
+def test_empty_checks_cannot_pass_preflight(tmp_path):
+    path = tmp_path / "checks.json"
+    path.write_text('{"synthetic": true, "checks": []}')
+    with pytest.raises(ValueError, match="checks"):
+        compare.report(path, preflight=True)
+
+
+def test_command_recordings_cannot_replace_trial_evidence(tmp_path):
+    checks(tmp_path)
+    report = run(tmp_path, json.loads(samples().read_text()))
+    assert ("error" in report["checks"][0], "error" in report["trials"][0]) == (
+        False,
+        True,
+    ), "The evaluator did not distinguish commands from trial evidence"
+
+
+def test_mistimed_commands_cannot_pass_preflight(tmp_path):
+    manifest = checks(tmp_path)
+    path = tmp_path / "full.json"
+    full = trace.read(path)
+    command = replace(full.events[1], time=0.1)
+    trace.write(path, replace(full, events=(full.events[0], command, *full.events[2:])))
+    assert "error" in compare.report(manifest, preflight=True)["checks"][0], (
+        "A delayed command passed preflight"
+    )
+
+
+def test_a_full_report_requires_trials(tmp_path):
+    data = bundle(tmp_path)
+    data["trials"] = []
+    with pytest.raises(ValueError, match="trial"):
+        run(tmp_path, data)
+
+
+def test_standalone_preflight_accepts_empty_trials(tmp_path):
+    path = checks(tmp_path)
+    data = json.loads(path.read_text())
+    path.write_text(json.dumps({**data, "trials": []}))
+    assert "error" not in compare.report(path, preflight=True)["checks"][0], (
+        "The standalone check rejected an empty trials list"
     )

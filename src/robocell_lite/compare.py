@@ -9,8 +9,8 @@ from math import hypot, sqrt
 from pathlib import Path
 from statistics import fmean, stdev
 
+from . import clock, metrics, records, trace
 from . import contracts as c
-from . import metrics, records, trace
 
 
 def _events(recording, kind):
@@ -25,18 +25,34 @@ def _identity(row):
     return _policy(row["lite"]), row["lite"]["revision"], row["robocell"]["revision"]
 
 
-def _commands(recording):
-    views = _events(recording, c.Observation)
-    actions = _events(recording, c.Command)
-    if not actions or [t for t, _ in actions] != [t for t, _ in views[:-1]]:
+def _timeline(recording, views):
+    scenario = recording.scenario
+    ticks = clock.reset(scenario.run, scenario.camera).ticks
+    for view, tick in zip(views, ticks, strict=True):
+        if view.time != tick.time:
+            raise ValueError("Observation outside the tick grid")
+    last = recording.events[-1]
+    if last.data != "finished" or last.time != scenario.run.duration:
+        raise ValueError("Missing or mistimed finish")
+
+
+def _commands(recording, *, check):
+    views = [e for e in recording.events if isinstance(e.data, c.Observation)]
+    if check:
+        _timeline(recording, views)
+    actions = [e for e in recording.events if isinstance(e.data, c.Command)]
+    if len(actions) != len(views) - 1 or any(
+        a.time != v.time or a.sequence <= v.sequence
+        for a, v in zip(actions, views[:-1], strict=True)
+    ):
         raise ValueError("Missing or mistimed commands")
-    return actions
+    return [e.data for e in actions]
 
 
 def _check(lite, full, commands):
     if _events(lite, c.Observation) != _events(full, c.Observation):
         raise ValueError("Controller inputs differ during preflight")
-    for (_, a), (_, b) in zip(*commands, strict=True):
+    for a, b in zip(*commands, strict=True):
         if max(abs(a.linear - b.linear), abs(a.angular - b.angular)) > 1e-9:
             raise ValueError("Commands differ during preflight")
 
@@ -136,7 +152,7 @@ def _outcomes(result):
     ]
 
 
-def _read(path, data, synthetic):
+def _read(path, data, synthetic, *, trial):
     recording = trace.read(path)
     data.update(
         seed=recording.scenario.run.seed,
@@ -144,12 +160,13 @@ def _read(path, data, synthetic):
         revision=recording.revisions.simulator,
         controller_revision=recording.revisions.controller,
     )
-    result = metrics.score(recording)
-    data.update(
-        contacts=result.contacts, verdict=result.verdict, recovery=_outcomes(result)
-    )
-    if result.verdict == "invalid":
-        raise ValueError("Invalid trial")
+    if trial:
+        result = metrics.score(recording)
+        data.update(
+            contacts=result.contacts, verdict=result.verdict, recovery=_outcomes(result)
+        )
+        if result.verdict == "invalid":
+            raise ValueError("Invalid trial")
     for key in ("controller_revision", "revision"):
         if data[key].strip() in {"", "unknown"}:
             raise ValueError("Missing source revision")
@@ -172,9 +189,12 @@ def _pair(root, pair, synthetic, preflight, approved=None, cases=None):
             data["path"] = records.text(pair[side])
             path = root / data["path"]
             paths.append(path)
-            recording = _read(path, data, synthetic)
+            recording = _read(path, data, synthetic, trial=approved is not None)
             recordings.append(recording)
-            commands.append(_commands(recording))
+            commands.append(_commands(recording, check=approved is None))
+            if approved is None:
+                count = len(commands[-1])
+                data.update(observations=count + 1, commands=count)
         except (OSError, ValueError, TypeError, KeyError, ArithmeticError) as error:
             data["error"] = str(error)
             row["error"] = "Incomplete or invalid recording"
@@ -288,12 +308,18 @@ def _summary(rows):
     return summary, rankings
 
 
-def report(path: Path):
+def report(path: Path, *, preflight: bool = False):
     """Retain every attempted comparison, including unmatched or invalid runs."""
     data = json.loads(path.read_text(encoding="utf-8"))
     synthetic = records.flag(data["synthetic"])
-    preflight = set()
-    checks = [_pair(path.parent, pair, synthetic, preflight) for pair in data["checks"]]
+    if not isinstance(data["checks"], list) or not data["checks"]:
+        raise ValueError("Expected a nonempty list of command checks")
+    if preflight and data.get("trials", []) != []:
+        raise ValueError("Standalone preflight cannot include trials")
+    layouts = set()
+    checks = [_pair(path.parent, pair, synthetic, layouts) for pair in data["checks"]]
+    if preflight:
+        return {"synthetic": synthetic, "checks": checks}
     approved = (
         set()
         if any("error" in row for row in checks)
@@ -301,10 +327,10 @@ def report(path: Path):
     )
     cases = {}
     trials = [
-        _pair(path.parent, pair, synthetic, preflight, approved, cases)
+        _pair(path.parent, pair, synthetic, layouts, approved, cases)
         for pair in data["trials"]
     ]
-    if not trials or not checks:
+    if not trials:
         raise ValueError("Expected command checks and trial pairs")
     summary, rankings = _summary(trials)
     return {
@@ -319,8 +345,12 @@ def report(path: Path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest", type=Path)
+    parser.add_argument(
+        "--preflight", action="store_true", help="compare commands without trials"
+    )
+    args = parser.parse_args()
     try:
-        result = report(parser.parse_args().manifest)
+        result = report(args.manifest, preflight=args.preflight)
         print(json.dumps(result, indent=2, allow_nan=False))
     except (OSError, ValueError, TypeError, KeyError) as error:
         parser.error(str(error))
@@ -328,7 +358,7 @@ def main():
         any(
             "error" in row
             for key in ("checks", "trials", "rankings")
-            for row in result[key]
+            for row in result.get(key, [])
         )
     )
 
