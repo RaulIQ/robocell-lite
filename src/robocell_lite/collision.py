@@ -14,12 +14,13 @@ robot-target contact.
 Equal times prefer walls in scene order, then the target. Reset with ().
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from math import hypot, inf, isfinite
+from operator import itemgetter
 from typing import Literal, final
 
-from robocell_lite.contracts import Command, Contact, Scene, Wall, World
+from robocell_lite.contracts import Command, Contact, Pose, Scene, Wall, World
 from robocell_lite.geometry import distance
 from robocell_lite.motion import Motion
 
@@ -29,9 +30,13 @@ from robocell_lite.motion import Motion
 class Result:
     """World at the next tick and the first contact, if any."""
 
-    world: World
-    elapsed: float
-    contacts: tuple[Contact, ...]
+    _world: World
+    _elapsed: float
+    _contacts: tuple[Contact, ...]
+
+    def __call__(self) -> tuple[World, float, tuple[Contact, ...]]:
+        """Return the new world, elapsed time and first contacts."""
+        return self._world, self._elapsed, self._contacts
 
 
 @final
@@ -66,14 +71,14 @@ class _Separation:
 
 
 _PRECISION = 1e-9
+_TOLERANCE = 1e-12
+_Interval = tuple[float, float, float, float]
+_Hit = tuple[float, float, Literal["wall", "target"], int, float]
 
 
-def _first(
-    clearance: Callable[[float], float],
-    step: float,
-    speed: float,
-    acceleration: float,
-) -> tuple[float, float]:
+@final
+@dataclass(frozen=True, slots=True)
+class _Chord:
     """Bound distance to a convex body without assuming straight motion.
 
     Center paths deviate from their chords by at most e = a * dt² / 8.
@@ -82,76 +87,153 @@ def _first(
     neither exceeds the larger endpoint distance. Allow 2e for the
     midpoint and e for the point being tested on the actual arc.
     """
-    tolerance = 1e-12
-    start = clearance(0)
-    if start <= tolerance:
-        return 0.0, 0.0
-    if start > speed * step + tolerance:
-        return inf, inf
-    intervals = [(0.0, step, start, clearance(step))]
-    while intervals:
-        low, high, left, right = intervals.pop()
+
+    _clearance: Callable[[float], float]
+    _speed: float
+    _acceleration: float
+
+    def __call__(self, interval: _Interval) -> float:
+        """Return midpoint clearance or infinity for a guaranteed miss."""
+        low, high, left, right = interval
         span = high - low
-        if max(left, right) > speed * span + tolerance:
-            continue
-        middle = (low + high) / 2
-        center = clearance(middle)
-        error = acceleration * span * span / 8
-        if 2 * center - max(left, right) > 3 * error + tolerance:
-            continue
-        if span * max(1, speed) <= _PRECISION or middle in {low, high}:
-            return high, low
-        intervals.extend(
-            (
-                (middle, high, center, right),
-                (low, middle, left, center),
+        edge = max(left, right)
+        if edge > self._speed * span + _TOLERANCE:
+            return inf
+        center = self._clearance((low + high) / 2)
+        error = self._acceleration * span * span / 8
+        return inf if 2 * center - edge > 3 * error + _TOLERANCE else center
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class _Intervals:
+    """Depth-first subdivision with the earliest interval examined first."""
+
+    _chord: _Chord
+    _speed: float
+
+    def __call__(self, initial: _Interval) -> tuple[float, float]:
+        intervals = [initial]
+        while intervals:
+            interval = intervals.pop()
+            center = self._chord(interval)
+            if center == inf:
+                continue
+            low, high, left, right = interval
+            middle = (low + high) / 2
+            if (high - low) * self._speed <= _PRECISION or middle in {
+                low,
+                high,
+            }:
+                return high, low
+            intervals.extend(
+                ((middle, high, center, right), (low, middle, left, center))
             )
-        )
-    return inf, inf
+        return inf, inf
 
 
-def sweep(
-    scene: Scene,
-    robot: Motion,
-    target: Motion,
-    step: float,
-    previous: tuple[Contact, ...] = (),
-) -> Result:
-    """Resolve a step from the two motions and physical geometry."""
-    if not isfinite(step) or step <= 0:
-        message = "Collision step must be positive and finite"
-        raise ValueError(message)
-    radius = scene.robot.radius
-    other = abs(target.twist.linear) if scene.target.radius > 0 else 0
-    speed = abs(robot.twist.linear) + other
-    acceleration = abs(robot.twist.linear * robot.twist.angular)
-    body: Literal["wall", "target"]
-    elapsed = inf
-    for index, wall in enumerate(scene.walls):
-        hit, safe = _first(
-            _Gap(robot, wall, radius),
-            step,
-            speed,
-            acceleration,
+@final
+@dataclass(frozen=True, slots=True)
+class _First:
+    """Time bounds for the first possible contact in one tick."""
+
+    _step: float
+    _speed: float
+
+    def __call__(
+        self,
+        clearance: Callable[[float], float],
+        acceleration: float,
+    ) -> tuple[float, float]:
+        start = clearance(0)
+        if start > self._speed * self._step + _TOLERANCE:
+            return inf, inf
+        chord = _Chord(clearance, self._speed, acceleration)
+        intervals = _Intervals(chord, max(1, self._speed))
+        return (
+            (0.0, 0.0)
+            if start <= _TOLERANCE
+            else intervals((0.0, self._step, start, clearance(self._step)))
         )
-        if hit < elapsed:
-            elapsed, last, body, partner = hit, safe, "wall", index
-    if scene.target.radius > 0:
-        hit, safe = _first(
-            _Separation(robot, target, scene),
-            step,
-            speed,
-            acceleration + other * abs(target.twist.angular),
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class _Impacts:
+    """Wall and target contact candidates in tie-breaking order."""
+
+    _scene: Scene
+    _robot: Motion
+    _target: Motion
+    _step: float
+
+    def __iter__(self) -> Iterator[_Hit]:
+        twist, motion = self._robot()[1], self._target()[1]
+        other = abs(motion.linear) if self._scene.target.radius > 0 else 0
+        speed = abs(twist.linear) + other
+        acceleration = abs(twist.linear * twist.angular)
+        first = _First(self._step, speed)
+        for index, wall in enumerate(self._scene.walls):
+            gap = _Gap(self._robot, wall, self._scene.robot.radius)
+            yield (*first(gap, acceleration), "wall", index, abs(twist.linear))
+        if self._scene.target.radius > 0:
+            discs = _Separation(self._robot, self._target, self._scene)
+            yield (
+                *first(discs, acceleration + other * abs(motion.angular)),
+                "target",
+                0,
+                speed,
+            )
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class _Sweep:
+    """Contact resolution for two moving discs and fixed walls."""
+
+    _rest: Command
+
+    def __call__(
+        self,
+        scene: Scene,
+        motions: tuple[Motion, Motion],
+        step: float,
+        previous: tuple[Contact, ...] = (),
+    ) -> Result:
+        if not isfinite(step) or step <= 0:
+            message = "Collision step must be positive and finite"
+            raise ValueError(message)
+        robot, target = motions
+        impacts = _Impacts(scene, robot, target, step)
+        miss: _Hit = (inf, inf, "wall", 0, 0)
+        hit = min(impacts, key=itemgetter(0), default=miss)
+        if hit[0] == inf:
+            world = World(robot.at(step), target.at(step), robot()[2])
+            return Result(world, step, ())
+        return _Stop(robot, self._rest)(hit, target.at(step), previous)
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class _Stop:
+    """Blocked robot at its last safe pose while the target moves on."""
+
+    _robot: Motion
+    _rest: Command
+
+    def __call__(
+        self,
+        hit: _Hit,
+        endpoint: Pose,
+        previous: tuple[Contact, ...],
+    ) -> Result:
+        elapsed, last, body, partner, speed = hit
+        pose = self._robot.at(last)
+        repeated = last * speed <= _PRECISION and any(
+            c.body == body and c.index == partner for c in previous
         )
-        if hit < elapsed:
-            elapsed, last, body, partner = hit, safe, "target", 0
-    endpoint = target.at(step)
-    if elapsed == inf:
-        return Result(World(robot.at(step), endpoint, robot.velocity), step, ())
-    pose = robot.at(last)
-    travel = last * (speed if body == "target" else abs(robot.twist.linear))
-    repeated = travel <= _PRECISION and any(
-        c.body == body and c.index == partner for c in previous
-    )
-    contact = Contact(body, partner, pose, repeated)
-    return Result(World(pose, endpoint, Command(0, 0)), elapsed, (contact,))
+        contact = Contact(body, partner, pose, repeated)
+        return Result(World(pose, endpoint, self._rest), elapsed, (contact,))
+
+
+sweep = _Sweep(Command(0, 0))
