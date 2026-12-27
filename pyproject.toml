@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools==84.2.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "robocell-lite"
+version = "0.1.0"
+description = "Headless 2D simulator for mobile robot experiments"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = ["PyYAML>=6,<7"]
+
+[project.optional-dependencies]
+dev = ["build==1.6.1", "pytest==9.2.0", "ruff==0.17.8"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
