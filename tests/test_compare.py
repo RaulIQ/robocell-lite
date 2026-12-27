@@ -423,3 +423,24 @@ def test_standalone_preflight_accepts_empty_trials(tmp_path):
     assert "error" not in compare.report(path, preflight=True)["checks"][0], (
         "The standalone check rejected an empty trials list"
     )
+
+
+@pytest.mark.parametrize(
+    ("key", "duplicate"),
+    [
+        ("checks", '[{"lite":"missing.json","robocell":"full.json"}]'),
+        ("trials", '[{"case":"hidden"}]'),
+        ("lite", '"missing.json"'),
+    ],
+)
+def test_duplicate_fields_cannot_hide_evidence(tmp_path, key, duplicate):
+    path = checks(tmp_path)
+    raw = (
+        '{"synthetic":true,"checks":[{"lite":"lite.json","robocell":"full.json"}],'
+        '"trials":[]}'
+    )
+    path.write_text(raw.replace(f'"{key}":', f'"{key}":{duplicate},"{key}":'))
+    result = preflight(path)
+    assert (result.returncode, "Duplicate" in result.stderr) == (2, True), (
+        "Preflight accepted a repeated field"
+    )

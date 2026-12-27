@@ -310,7 +310,7 @@ def _summary(rows):
 
 def report(path: Path, *, preflight: bool = False):
     """Retain every attempted comparison, including unmatched or invalid runs."""
-    data = json.loads(path.read_text(encoding="utf-8"))
+    data = records.read(path)
     synthetic = records.flag(data["synthetic"])
     if not isinstance(data["checks"], list) or not data["checks"]:
         raise ValueError("Expected a nonempty list of command checks")
