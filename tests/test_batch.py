@@ -8,6 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from hamcrest import assert_that, contains_string
 
 from robocell_lite import contracts as c
 from robocell_lite import scenario, trace
@@ -209,4 +210,16 @@ def test_bad_geometry_cannot_be_charged_to_a_controller(tmp_path, x, reason):
         good["verdict"],
     ) == (1, "invalid", "", True, True, broken.run.seed, broken, False, "unscored"), (
         "A broken fixture was scored, discarded or blocked the next trial"
+    )
+
+
+def test_replay_cannot_accept_a_duplicate_seed(tmp_path: Path) -> None:
+    original = failure(tmp_path)
+    path = original / "manifest.json"
+    path.write_text('{"seed": 900, ' + path.read_text()[1:])
+    result = invoke("replay", tmp_path / "replay", path, success=False)
+    assert_that(
+        result.stderr,
+        contains_string("Duplicate JSON field seed"),
+        "Replay did not reject an ambiguous trial seed",
     )
