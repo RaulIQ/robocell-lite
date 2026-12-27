@@ -293,11 +293,11 @@ def test_invalid_diagnostics_cannot_corrupt_evidence_or_consume_time(
 def test_a_trace_cannot_change_with_the_policy_settings() -> None:
     simulation = Simulation(corner())
     simulation.reset(seed=284)
-    settings = {"speed": 0.41}
+    settings = {"motion": {"speed": 0.41}}
     recording = simulation.trace(controller=settings)
-    settings["speed"] = 0.19
+    settings["motion"]["speed"] = 0.19
     assert_that(
         recording.controller,
-        equal_to({"speed": 0.41}),
+        equal_to({"motion": {"speed": 0.41}}),
         "The trace did not preserve the original policy settings",
     )
