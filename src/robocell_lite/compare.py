@@ -1,4 +1,4 @@
-"""Compare paired version 1 recordings using the protocol in docs/validation.md."""
+"""Compare paired version 1 recordings using the protocol in docs/transfer.md."""
 
 import argparse
 import json
