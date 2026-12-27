@@ -96,27 +96,20 @@ def trial(
 
 def test_the_first_hidden_bend_accepts_both_exact_thresholds() -> None:
     assert_that(
-        score(trial(follow=16)).verdict,
+        score(trial(follow=16))[2],
         equal_to("pass"),
         "The exact benchmark thresholds did not pass",
     )
 
 
 def test_map_and_gate_evidence_remain_separate_from_recovery() -> None:
-    episode = score(trial()).episodes[0]
-    bend = episode.bends[0]
+    episode = score(trial())[0][0]
+    bend = episode.bends()[0]
     assert_that(
         (
-            episode.last,
-            episode.lost,
-            episode.fresh,
-            episode.follow,
-            episode.mapped,
-            bend.discovered,
-            bend.extended,
-            bend.target,
-            bend.robot,
-            bend.hidden,
+            *episode.timing(),
+            episode.evidence()[0],
+            *bend,
         ),
         equal_to((0, 1, 3, 3, pytest.approx(1 / 6), 2, 1, 2, 2, True)),
         "Loss evidence did not match the recorded samples",
@@ -144,7 +137,7 @@ def test_insufficient_evidence_cannot_earn_predictive_credit(
     build: Callable[[], Trace],
 ) -> None:
     assert_that(
-        score(build()).verdict,
+        score(build())[2],
         equal_to("fail"),
         "Incomplete recovery did not fail",
     )
@@ -157,43 +150,45 @@ def test_missing_benchmark_preconditions_are_invalid(
     build: Callable[[], Trace],
 ) -> None:
     assert_that(
-        score(build()).verdict,
+        score(build())[2],
         equal_to("invalid"),
         "The trial did not report invalid evidence",
     )
 
 
 def test_missing_predictions_have_no_error_value() -> None:
-    loss = score(trial(mode="")).episodes[0]
+    loss = score(trial(mode=""))[0][0]
+    error, coverage, clamped, _ = loss.accuracy()
     assert_that(
-        (loss.error, loss.clamped_error, loss.coverage, loss.observation),
+        (error, clamped, coverage, loss.travel()[1]),
         equal_to((None, None, 0, pytest.approx(0.2))),
         "Missing forecasts did not retain blank errors",
     )
 
 
 def test_forecast_clamping_covers_only_the_expired_horizon() -> None:
-    loss = score(trial()).episodes[0]
+    loss = score(trial())[0][0]
+    error, coverage, clamped, full = loss.accuracy()
     assert_that(
-        (loss.coverage, loss.error, loss.clamped_coverage, loss.clamped_error),
+        (coverage, error, full, clamped),
         equal_to(pytest.approx((0.5, 0.1, 1, 0.1))),
         "Clamping did not preserve the unclamped score",
     )
 
 
 def test_stationary_holds_do_not_count_as_predictive_distance() -> None:
-    loss = score(trial(distance=0, exhausted=True)).episodes[0]
+    loss = score(trial(distance=0, exhausted=True))[0][0]
     assert_that(
-        (loss.predictive, loss.hold),
+        (loss.travel()[0], loss.travel()[2]),
         equal_to((0, 1)),
         "Endpoint holding did not stay separate from distance",
     )
 
 
 def test_delivery_latency_does_not_move_the_last_capture() -> None:
-    loss = score(trial(latency=1, fresh=4, follow=4)).episodes[0]
+    loss = score(trial(latency=1, fresh=4, follow=4))[0][0]
     assert_that(
-        (loss.last, loss.lost, loss.fresh, loss.follow),
+        loss.timing(),
         equal_to((0, 2, 4, 4)),
         "Latency did not preserve the original capture time",
     )
@@ -202,7 +197,10 @@ def test_delivery_latency_does_not_move_the_last_capture() -> None:
 def test_follow_cannot_recover_an_earlier_loss() -> None:
     result = score(trial(repeat=True, follow=6))
     assert_that(
-        [(loss.last, loss.fresh, loss.follow) for loss in result.episodes],
+        [
+            (last, fresh, follow)
+            for last, _, fresh, follow in (loss.timing() for loss in result[0])
+        ],
         equal_to([(0, 3, None), (3, 6, 6)]),
         "Follow did not respect episode boundaries",
     )
@@ -211,7 +209,7 @@ def test_follow_cannot_recover_an_earlier_loss() -> None:
 def test_the_generic_fixture_has_no_robocell_verdict() -> None:
     report = score(sample())
     assert_that(
-        (report.verdict, report.episodes[0].error),
+        (report[2], report[0][0].accuracy()[0]),
         equal_to(("unscored", 0)),
         "The generic trial did not retain its unscored verdict",
     )
@@ -235,7 +233,7 @@ def test_premature_terminal_evidence_cannot_pass() -> None:
     source = trial()
     shortened = (*source.events[:-3], replace(source.events[-1], time=18))
     assert_that(
-        score(replace(source, events=shortened)).verdict,
+        score(replace(source, events=shortened))[2],
         equal_to("invalid"),
         "The incomplete trial did not report invalid evidence",
     )
@@ -247,7 +245,7 @@ def test_an_unseen_probe_cannot_replace_the_required_gate_crossing() -> None:
     run = replace(source.scenario.run, experiment=c.Experiment(bends=(gate,)))
     invalid = replace(source, scenario=replace(source.scenario, run=run))
     assert_that(
-        score(invalid).verdict,
+        score(invalid)[2],
         equal_to("invalid"),
         "The absent gate crossing did not invalidate the trial",
     )
@@ -259,7 +257,7 @@ def test_robot_crossing_is_reported_but_not_required() -> None:
     run = replace(source.scenario.run, experiment=c.Experiment(bends=(gate,)))
     result = score(replace(source, scenario=replace(source.scenario, run=run)))
     assert_that(
-        (result.verdict, result.episodes[0].bends[0].hidden),
+        (result[2], result[0][0].bends()[0][-1]),
         equal_to(("pass", False)),
         "The benchmark did not allow recovery before a crossing",
     )
@@ -277,7 +275,7 @@ def test_stale_delivery_cannot_end_a_loss() -> None:
         data=replace(view, samples=c.Samples((stale,))),
     )
     assert_that(
-        score(replace(source, events=tuple(events))).episodes[0].fresh,
+        score(replace(source, events=tuple(events)))[0][0].timing()[2],
         equal_to(None),
         "The stale frame did not leave the loss unresolved",
     )
@@ -287,7 +285,7 @@ def test_a_missing_world_and_observation_pair_invalidates_the_trial() -> None:
     source = trial()
     events = tuple(event for event in source.events if event.time != 2)
     assert_that(
-        score(replace(source, events=events)).verdict,
+        score(replace(source, events=events))[2],
         equal_to("invalid"),
         "The missing tick did not invalidate the trial",
     )
@@ -299,7 +297,13 @@ def test_a_missing_world_and_observation_pair_invalidates_the_trial() -> None:
 def test_the_follow_deadline_is_exact_for_decimal_timestamps(
     follow: float, expected: str
 ) -> None:
-    loss = replace(score(trial()).episodes[0], last=2.01, follow=follow)
+    base = score(trial())[0][0]
+    _, lost, fresh, _ = base.timing()
+    loss = replace(
+        base,
+        _start=(2.01, lost, base.evidence()[0]),
+        _end=(fresh, follow, base.bends()),
+    )
     verdict = _verdict((loss,), ())
     assert_type(verdict, str)
     assert_that(
