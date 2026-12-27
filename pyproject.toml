@@ -11,7 +11,7 @@ requires-python = ">=3.12"
 dependencies = ["PyYAML>=6,<7"]
 
 [project.optional-dependencies]
-dev = ["build==1.6.1", "pytest==9.2.0", "ruff==0.17.8"]
+dev = ["build==1.6.1", "PyHamcrest==2.1.0", "pytest==9.2.0", "ruff==0.17.8"]
 
 [dependency-groups]
 eo = ["pytest-eo==0.7.0", "pytest==9.2.0", "types-PyYAML==6.0.12.20260906"]
