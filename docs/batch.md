@@ -13,8 +13,7 @@ python -m robocell_lite.batch replay runs/recheck runs/demo/0003/manifest.json
 Repeat `--controller` for each policy or configuration. `wait` holds position.
 `advance:SPEED` requests a signed speed in m/s, subject to the scenario limits.
 The defaults are `wait` and the seed in each scenario. The CLI accepts only
-these built-in policies. Use the [Python interface](../README.md#python-interface)
-to run other controllers.
+these built-in policies. Use [Gymnasium](recovery.md) to test custom velocity policies in Recovery-v0.
 
 To smoke test all YAML benchmark scenarios after installing the suite, run
 

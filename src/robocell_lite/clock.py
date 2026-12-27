@@ -50,20 +50,20 @@ class _Sampling:
     _step: Fraction
 
     def __call__(self, sensor: Sensor, schedule: Schedule) -> _Period:
-        if not isfinite(schedule.rate) or schedule.rate <= 0:
+        if not isfinite(schedule()["rate"]) or schedule()["rate"] <= 0:
             message = f"{sensor}.rate must be finite and positive"
             raise ValueError(message)
-        rate = Fraction(str(schedule.rate)) * self._step
+        rate = Fraction(str(schedule()["rate"])) * self._step
         if rate > 1:
             message = f"{sensor}.rate exceeds one capture per tick"
             raise ValueError(message)
-        if not isfinite(schedule.latency) or schedule.latency < 0:
+        if not isfinite(schedule()["latency"]) or schedule()["latency"] < 0:
             message = f"{sensor}.latency must be finite and nonnegative"
             raise ValueError(message)
         return _Period(
             sensor,
             rate,
-            ceil(Fraction(str(schedule.latency)) / self._step),
+            ceil(Fraction(str(schedule()["latency"])) / self._step),
         )
 
 
@@ -93,14 +93,17 @@ class _Duration:
     _run: Run
 
     def __call__(self) -> tuple[Fraction, int]:
-        if not isfinite(self._run.step) or self._run.step <= 0:
+        if not isfinite(self._run()["step"]) or self._run()["step"] <= 0:
             message = "run.step must be finite and positive"
             raise ValueError(message)
-        if not isfinite(self._run.duration) or self._run.duration <= 0:
+        if (
+            not isfinite(self._run()["duration"])
+            or self._run()["duration"] <= 0
+        ):
             message = "run.duration must be finite and positive"
             raise ValueError(message)
-        step = Fraction(str(self._run.step))
-        last = Fraction(str(self._run.duration)) / step
+        step = Fraction(str(self._run()["step"]))
+        last = Fraction(str(self._run()["duration"])) / step
         if last.denominator != 1:
             raise ValueError(_MULTIPLE)
         return step, last.numerator
@@ -132,11 +135,11 @@ class _Reset:
         step, last = _Duration(run)()
         sampling = _Sampling(step)
         periods = (
-            sampling("detection", camera.detection),
-            sampling("depth", camera.depth),
+            sampling("detection", camera()["detection"]),
+            sampling("depth", camera()["depth"]),
         )
         ticks = _Ticks(step, last, periods)
-        return iter(ticks), iter(self._stream(run.seed))
+        return iter(ticks), iter(self._stream(run()["seed"]))
 
 
 reset = _Reset(_Draws)

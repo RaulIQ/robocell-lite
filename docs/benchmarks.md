@@ -26,8 +26,8 @@ Path("runs").mkdir(exist_ok=True)
 output = Path(tempfile.mkdtemp(prefix=f"{name}-", dir="runs"))
 trace.write(output / "trace.json", simulation.trace({"name": "wait"}))
 metrics.write(output / "episodes.csv", report)
-(output / "verdict.txt").write_text(report.verdict + "\n", encoding="utf-8")
-print(output, report.verdict, [episode.lost for episode in report.episodes])
+(output / "verdict.txt").write_text(report[2] + "\n", encoding="utf-8")
+print(output, report[2], [episode.timing()[1] for episode in report[0]])
 PY
 }
 ```

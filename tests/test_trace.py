@@ -11,6 +11,7 @@ import pytest
 from hamcrest import assert_that, equal_to
 
 from robocell_lite import contracts as c
+from robocell_lite import evidence, records
 from robocell_lite.trace import Revisions, Trace, observations, read, write
 
 
@@ -35,18 +36,18 @@ def deliveries(
     time: float,
     tick: int,
 ) -> Iterator[c.Observation | c.Capture]:
-    stamp = c.Stamp(time, time, world.robot.pose)
+    stamp = c.Stamp(time, time, world()["robot"]()["pose"])
     detection = c.Detection("amber", c.Point(1.5, 0.5))
     frame = c.Frame(stamp, () if tick == 1 else (detection,))
-    yield c.Capture(frame, "visible", dropout=tick == 1)
+    yield c.Capture(frame, "visible", _dropout=tick == 1)
     scans: tuple[c.Scan, ...] = ()
     if tick in {0, 2}:
         scans = (c.Scan(stamp, (c.Ray(0, 1.9, "hit"),)),)
         yield c.Capture(scans[0], "depth")
     yield c.Observation(
         time,
-        world.robot.pose,
-        c.Map(world.grid, (0, 0, 100, -1, -1, -1)),
+        world()["robot"]()["pose"],
+        c.Map(world()["grid"], (0, 0, 100, -1, -1, -1)),
         c.Samples((frame,), scans),
     )
 
@@ -58,8 +59,8 @@ def diagnostics(tick: int) -> c.Diagnostics:
     path = c.Prediction(
         (point,),
         (c.Forecast(1, point),),
-        validated=True,
-        exhausted=False,
+        _validated=True,
+        _exhausted=False,
     )
     return c.Diagnostics("Predict", "amber", (path,))
 
@@ -68,7 +69,7 @@ def history(world: c.Scene) -> Iterator[c.Event]:
     sequence = count()
     stop = c.Command(0, 0)
     for tick, time in enumerate((0, 0.5, 1, 1.5)):
-        truth = c.World(world.robot.pose, world.target.pose, stop)
+        truth = c.World(world()["robot"]()["pose"], world()["target"]()["pose"], stop)
         yield c.Event(time, next(sequence), truth)
         for sample in deliveries(world, time, tick):
             yield c.Event(time, next(sequence), sample)
@@ -90,7 +91,7 @@ def trial() -> Trace:
     scenario = c.Scenario(c.Run(0.5, 1.5, 284, experiment), scene(), camera)
     return Trace(
         scenario,
-        tuple(history(scenario.scene)),
+        tuple(history(scenario()["scene"])),
         {"name": "wait", "settings": {"speed": 0.0}},
     )
 
@@ -106,15 +107,15 @@ def test_trace_fixture_reproduces_the_recorded_loss() -> None:
 
 def changed(trace: Trace) -> Trace:
     first = observations(trace, until=0)[0]
-    observed = replace(first, map=c.Map(first.map.grid, (-1,) * 6))
-    events = list(trace.events)
-    events[3] = replace(events[3], data=observed)
-    contact = c.Contact("wall", 0, first.pose, repeated=False)
+    observed = replace(first, _map=c.Map(first()["map"]()["grid"], (-1,) * 6))
+    events = list(trace()["events"])
+    events[3] = replace(events[3], _data=observed)
+    contact = c.Contact("wall", 0, first()["pose"], _repeated=False)
     events[5] = c.Event(0.35, 5, contact)
     return replace(
         trace,
-        events=tuple(events),
-        revisions=Revisions("f1ca", "de7b"),
+        _events=tuple(events),
+        _revisions=Revisions("f1ca", "de7b"),
     )
 
 
@@ -139,7 +140,7 @@ def test_controller_replay_excludes_private_and_future_events(
     write(path, trace)
     assert_that(
         observations(read(path), 0.5),
-        equal_to((trace.events[3].data, trace.events[8].data)),
+        equal_to((trace()["events"][3]()["data"], trace()["events"][8]()["data"])),
         "Replay did not return exactly the two public deliveries",
     )
 
@@ -213,7 +214,7 @@ def test_invalid_order_cannot_replace_a_recording(tmp_path: Path) -> None:
     trace = trial()
     write(path, trace)
     with pytest.raises(ValueError, match="sequence"):
-        write(path, replace(trace, events=trace.events * 2))
+        write(path, replace(trace, _events=trace()["events"] * 2))
     assert_that(
         read(path),
         equal_to(trace),
@@ -238,9 +239,9 @@ def test_repeated_json_fields_cannot_replace_the_version(
 
 def test_finish_stops_the_event_stream(tmp_path: Path) -> None:
     trace = trial()
-    events = (*trace.events, c.Event(1.5, len(trace.events), c.Command(1, 0)))
+    events = (*trace()["events"], c.Event(1.5, len(trace()["events"]), c.Command(1, 0)))
     with pytest.raises(ValueError, match="finished"):
-        write(tmp_path / "run.json", replace(trace, events=events))
+        write(tmp_path / "run.json", replace(trace, _events=events))
 
 
 def test_a_boolean_cell_cannot_replace_a_recording(tmp_path: Path) -> None:
@@ -248,13 +249,22 @@ def test_a_boolean_cell_cannot_replace_a_recording(tmp_path: Path) -> None:
     path = tmp_path / "run.json"
     write(path, trace)
     view = observations(trace, until=0)[0]
-    occupancy = replace(view.map, cells=(False, *view.map.cells[1:]))
-    event = replace(trace.events[3], data=replace(view, map=occupancy))
-    events = (*trace.events[:3], event, *trace.events[4:])
+    occupancy = replace(view()["map"], _cells=(False, *view()["map"]()["cells"][1:]))
+    event = replace(trace()["events"][3], _data=replace(view, _map=occupancy))
+    events = (*trace()["events"][:3], event, *trace()["events"][4:])
     with pytest.raises(ValueError, match="map cell"):
-        write(path, replace(trace, events=events))
+        write(path, replace(trace, _events=events))
     assert_that(
         read(path),
         equal_to(trace),
         "The original recording did not survive rejection",
+    )
+
+
+def test_uncompressed_replay_frame_preserves_measurements() -> None:
+    view = observations(trial(), until=0)[0]
+    assert_that(
+        evidence.observation(json.loads(json.dumps(records.wire(view)))),
+        equal_to(view),
+        "The replay exchange did not preserve the delivered observation",
     )

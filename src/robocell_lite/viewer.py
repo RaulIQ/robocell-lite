@@ -6,7 +6,6 @@ from dataclasses import dataclass
 from html import escape
 from itertools import groupby
 from math import cos, degrees, isfinite, sin
-from operator import attrgetter
 from pathlib import Path
 from typing import Literal, final, override
 
@@ -24,26 +23,40 @@ _HEIGHT = 512
 
 @final
 @dataclass(frozen=True, slots=True)
+class _Time:
+    """Group events at a shared virtual instant."""
+
+    _key: Literal["time"]
+
+    def __call__(self, event: c.Event) -> float:
+        return event()[self._key]
+
+
+@final
+@dataclass(frozen=True, slots=True)
 class _Occupancy:
     """Combine horizontal runs of observed cells into SVG paths."""
 
     _map: c.Map
 
     def __call__(self) -> str:
-        grid = self._map.grid
+        grid = self._map()["grid"]
         paths: dict[int, list[str]] = {0: [], 100: []}
-        for y in range(grid.height):
+        for y in range(grid()["height"]):
             x = 0
-            row = self._map.cells[y * grid.width : (y + 1) * grid.width]
+            row = self._map()["cells"][
+                y * grid()["width"] : (y + 1) * grid()["width"]
+            ]
             for value, cells in groupby(row):
                 size = sum(1 for _ in cells)
                 paths.get(value, []).append(f"M{x} {y}h{size}v1h-{size}Z")
                 x += size
         return (
             '<g class="occupancy" transform="translate('
-            f'{grid.origin.x} {grid.origin.y}) scale({grid.resolution})" '
+            f"{grid()['origin']()['x']} {grid()['origin']()['y']}) "
+            f'scale({grid()["resolution"]})" '
             'shape-rendering="crispEdges">'
-            f'<rect width="{grid.width}" height="{grid.height}" '
+            f'<rect width="{grid()["width"]}" height="{grid()["height"]}" '
             'fill="#9baec1"/>'
             f'<path fill="#f3f6fa" d="{"".join(paths[0])}"/>'
             f'<path fill="#20354b" d="{"".join(paths[100])}"/></g>'
@@ -58,20 +71,22 @@ class _Camera:
     _camera: c.Camera
 
     def __call__(self, robot: c.Pose) -> str:
-        pose = world(robot, self._camera.mount)
-        optics = self._camera.optics
-        angles = [optics.fov * (i / 64 - 0.5) for i in range(65)]
+        pose = world(robot, self._camera()["mount"])
+        optics = self._camera()["optics"]
+        angles = [optics()["fov"] * (i / 64 - 0.5) for i in range(65)]
         points = " ".join(
             f"{radius * cos(a):g},{radius * sin(a):g}"
             for radius, arc in (
-                (optics.maximum, angles),
-                (optics.minimum, reversed(angles)),
+                (optics()["maximum"], angles),
+                (optics()["minimum"], reversed(angles)),
             )
             for a in arc
         )
         return (
-            f'<polygon class="camera" transform="translate({pose.x} {pose.y}) '
-            f'rotate({degrees(pose.yaw)})" points="{points}" fill="#009dba" '
+            f'<polygon class="camera" transform="'
+            f"translate({pose()['x']} {pose()['y']}) "
+            f'rotate({degrees(pose()["yaw"])})" '
+            f'points="{points}" fill="#009dba" '
             'fill-opacity=".18" stroke="#00758c" stroke-width="2" '
             'vector-effect="non-scaling-stroke"/>'
         )
@@ -87,8 +102,9 @@ class _Robot:
 
     def __call__(self, robot: c.Pose) -> str:
         return (
-            f'<g class="robot" transform="translate({robot.x} {robot.y}) '
-            f'rotate({degrees(robot.yaw)})">'
+            f'<g class="robot" transform="'
+            f"translate({robot()['x']} {robot()['y']}) "
+            f'rotate({degrees(robot()["yaw"])})">'
             f'<circle r="{self._radius}" fill="#165bc3" stroke="white" '
             f'stroke-width="{2 * self._unit}"/>'
             f'<path d="M0 0H{self._radius}" stroke="white" '
@@ -105,14 +121,16 @@ class _Paths:
 
     def __call__(self, predictions: _Predictions) -> Iterator[str]:
         for prediction in predictions:
-            if prediction.path:
-                points = " ".join(f"{p.x},{p.y}" for p in prediction.path)
-                end = prediction.path[-1]
+            if prediction()["path"]:
+                points = " ".join(
+                    f"{p()['x']},{p()['y']}" for p in prediction()["path"]
+                )
+                end = prediction()["path"][-1]
                 yield (
                     f'<g class="prediction"><polyline points="{points}" '
                     f'stroke="#9c3fc2" stroke-width="{4 * self._unit}" '
                     'fill="none"/>'
-                    f'<circle cx="{end.x}" cy="{end.y}" '
+                    f'<circle cx="{end()["x"]}" cy="{end()["y"]}" '
                     f'r="{7 * self._unit}" fill="#9c3fc2"/></g>'
                 )
 
@@ -127,13 +145,14 @@ class _Sight:
     def __call__(self, samples: c.Samples) -> tuple[str, str]:
         status = "No frame"
         marks: list[str] = []
-        for frame in samples.frames:
+        for frame in samples()["frames"]:
             status = "Miss"
-            for detection in frame.detections:
-                status = f"Seen {detection.id}"
-                point = detection.position
+            for detection in frame()["detections"]:
+                status = f"Seen {detection()['id']}"
+                point = detection()["position"]
                 marks.append(
-                    f'<circle class="detection" cx="{point.x}" cy="{point.y}" '
+                    f'<circle class="detection" '
+                    f'cx="{point()["x"]}" cy="{point()["y"]}" '
                     f'r="{8 * self._unit}" fill="#008560" stroke="white" '
                     f'stroke-width="{2 * self._unit}"/>'
                 )
@@ -156,11 +175,13 @@ class _Overlay:
             'fill="#ffb57d">Evaluator ground truth</text>'
         )
         walls = "".join(
-            f'<path d="M{w.start.x} {w.start.y}L{w.end.x} {w.end.y}"/>'
+            f'<path d="M{w()["start"]()["x"]} {w()["start"]()["y"]}'
+            f'L{w()["end"]()["x"]} {w()["end"]()["y"]}"/>'
             for w in self._walls
         )
         targets = "".join(
-            f'<circle cx="{state.target.x}" cy="{state.target.y}" '
+            f'<circle cx="{state()["target"]()["x"]}" '
+            f'cy="{state()["target"]()["y"]}" '
             f'r="{13 * self._unit}"/>'
             for state in truth
         )
@@ -179,22 +200,22 @@ class _Frame:
 
     def __call__(self, view: _View) -> str:
         observation, mode, predictions, truth = view
-        scene = self._scenario.scene
-        grid = scene.grid
-        width = grid.width * grid.resolution
-        height = grid.height * grid.resolution
+        scene = self._scenario()["scene"]
+        grid = scene()["grid"]
+        width = grid()["width"] * grid()["resolution"]
+        height = grid()["height"] * grid()["resolution"]
         unit = max(width / _WIDTH, height / _HEIGHT)
-        status, detections = _Sight(unit)(observation.samples)
-        warning, overlay = _Overlay(unit, scene.walls)(truth)
+        status, detections = _Sight(unit)(observation()["samples"])
+        warning, overlay = _Overlay(unit, scene()["walls"])(truth)
         layers = (
-            _Occupancy(observation.map)(),
-            _Camera(self._scenario.camera)(observation.pose),
-            _Robot(unit, scene.robot.radius)(observation.pose),
+            _Occupancy(observation()["map"])(),
+            _Camera(self._scenario()["camera"])(observation()["pose"]),
+            _Robot(unit, scene()["robot"]()["radius"])(observation()["pose"]),
             *_Paths(unit)(predictions),
             detections,
             overlay,
         )
-        title = escape(f"{observation.time} s · {mode} · {status}")
+        title = escape(f"{observation()['time']} s · {mode} · {status}")
         return (
             '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 660" '
             'role="img"\n'
@@ -205,7 +226,8 @@ class _Frame:
             '    <text x="24" y="46" font-weight="600" font-size="23">'
             f"{title}</text>{warning}\n"
             f'    <svg x="24" y="80" width="{_WIDTH}" height="{_HEIGHT}" '
-            f'viewBox="{grid.origin.x} {-grid.origin.y - height} '
+            f'viewBox="{grid()["origin"]()["x"]} '
+            f"{-grid()['origin']()['y'] - height} "
             f'{width} {height}">\n'
             f'    <g transform="scale(1 -1)">{"".join(layers)}</g></svg>\n'
             '    <text x="24" y="632" font-size="16">'
@@ -230,19 +252,21 @@ class _Frames(Iterable[tuple[float, _View]]):
     @override
     def __iter__(self) -> Iterator[tuple[float, _View]]:
         mode = "No mode"
-        for time, events in groupby(self._trace.events, key=attrgetter("time")):
-            data = tuple(e.data for e in events if e.data != "finished")
-            observations = [d for d in data if d.kind == "observation"]
+        for time, events in groupby(self._trace()["events"], key=_Time("time")):
+            data = tuple(
+                e()["data"] for e in events if e()["data"] != "finished"
+            )
+            observations = [d for d in data if c.observation(d)]
             truth = (
-                tuple(state for state in data if state.kind == "world")
+                tuple(state for state in data if c.world(state))
                 if self._overlay
                 else ()
             )
-            diagnostics = [d for d in data if d.kind == "diagnostics"]
+            diagnostics = [d for d in data if c.diagnostics(d)]
             predictions: _Predictions = ()
             if diagnostics:
-                mode = diagnostics[-1].mode
-                predictions = diagnostics[-1].predictions
+                mode = diagnostics[-1]()["mode"]
+                predictions = diagnostics[-1]()["predictions"]
             for observation in observations:
                 yield time, (observation, mode, predictions, truth)
 
@@ -342,7 +366,7 @@ class _Export:
     ) -> None:
         recording = self._read(source)
         frames = _Frames(recording, truth)
-        render = _Frame(recording.scenario)
+        render = _Frame(recording()["scenario"])
         content = (
             _Page(truth)([render(data) for _, data in frames])
             if time == "all" or time is None

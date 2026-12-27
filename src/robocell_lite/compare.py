@@ -122,18 +122,18 @@ class _Stream(_Log):
     @override
     def views(self) -> _Views:
         return tuple(
-            (e.time, e.sequence, data)
+            (e()["time"], e()["sequence"], data)
             for e in self._events
-            if (data := e.data) != "finished" and data.kind == "observation"
+            if c.observation(data := e()["data"])
         )
 
     @override
     def commands(self) -> _Actions:
         views = self.views()
         actions = [
-            (e.time, e.sequence, data)
+            (e()["time"], e()["sequence"], data)
             for e in self._events
-            if (data := e.data) != "finished" and data.kind == "command"
+            if c.command(data := e()["data"])
         ]
         if len(actions) != len(views) - 1 or any(
             t != stamp or sequence <= index
@@ -149,20 +149,16 @@ class _Stream(_Log):
 
     @override
     def worlds(self) -> Iterator[c.World]:
-        return (
-            data
-            for e in self._events
-            if (data := e.data) != "finished" and data.kind == "world"
-        )
+        return (data for e in self._events if c.world(data := e()["data"]))
 
     @override
     def contacts(self) -> Iterator[tuple[float, c.Contact]]:
         for event in self._events:
-            data = event.data
-            if data == "finished" or data.kind != "contact":
+            data = event()["data"]
+            if not c.contact(data):
                 continue
-            if not data.repeated:
-                yield event.time, data
+            if not data()["repeated"]:
+                yield event()["time"], data
 
 
 @final
@@ -173,14 +169,17 @@ class _Timeline:
     _trace: trace.Trace
 
     def __call__(self, views: _Views) -> None:
-        scenario = self._trace.scenario
-        ticks = clock.reset(scenario.run, scenario.camera).ticks
+        scenario = self._trace()["scenario"]
+        ticks = clock.reset(scenario()["run"], scenario()["camera"])[0]
         for (time, _, _), tick in zip(views, ticks, strict=True):
-            if time != tick.time:
+            if time != tick[0]:
                 message = "Observation outside the tick grid"
                 raise ValueError(message)
-        last = self._trace.events[-1]
-        if last.data != "finished" or last.time != scenario.run.duration:
+        last = self._trace()["events"][-1]
+        if (
+            last()["data"] != "finished"
+            or last()["time"] != scenario()["run"]()["duration"]
+        ):
             message = "Missing or mistimed finish"
             raise ValueError(message)
 
@@ -204,7 +203,10 @@ class _Preflight:
             strict=True,
         )
         for a, b in commands:
-            error = max(abs(a.linear - b.linear), abs(a.angular - b.angular))
+            error = max(
+                abs(a()["linear"] - b()["linear"]),
+                abs(a()["angular"] - b()["angular"]),
+            )
             if error > _COMMAND_EPSILON:
                 message = "Commands differ during preflight"
                 raise ValueError(message)
@@ -220,8 +222,8 @@ class _Visibility:
 
     def __call__(self, view: c.Observation) -> tuple[bool, ...]:
         return tuple(
-            any(d.id == self._marker for d in frame.detections)
-            for frame in view.samples.frames
+            any(d()["id"] == self._marker for d in frame()["detections"])
+            for frame in view()["samples"]()["frames"]
         )
 
 
@@ -238,8 +240,10 @@ class _Disagreement:
         views = zip(lite.views(), full.views(), strict=True)
         for (_, _, a), (_, _, b) in views:
             visibility.append(self._visible(a) != self._visible(b))
-            difference = a.map.cells.count(-1) - b.map.cells.count(-1)
-            gaps.append(abs(difference) / len(a.map.cells))
+            difference = a()["map"]()["cells"].count(-1) - b()["map"]()[
+                "cells"
+            ].count(-1)
+            gaps.append(abs(difference) / len(a()["map"]()["cells"]))
         return fmean(visibility), max(gaps)
 
 
@@ -258,8 +262,8 @@ class _Misses:
                 (
                     pair
                     for pair in contacts
-                    if pair[1].body == other.body
-                    and pair[1].index == other.index
+                    if pair[1]()["body"] == other()["body"]
+                    and pair[1]()["index"] == other()["index"]
                     and abs(pair[0] - time) <= self._step + _CONTACT_EPSILON
                 ),
                 (),
@@ -284,10 +288,10 @@ class _Deviation:
         target = []
         worlds = zip(self._lite.worlds(), self._full.worlds(), strict=True)
         for a, b in worlds:
-            r, s = a.robot, b.robot
-            t, u = a.target, b.target
-            robot.append(hypot(r.x - s.x, r.y - s.y) ** 2)
-            target.append(hypot(t.x - u.x, t.y - u.y) ** 2)
+            r, s = a()["robot"], b()["robot"]
+            t, u = a()["target"], b()["target"]
+            robot.append(hypot(r()["x"] - s()["x"], r()["y"] - s()["y"]) ** 2)
+            target.append(hypot(t()["x"] - u()["x"], t()["y"] - u()["y"]) ** 2)
         return sqrt(fmean(robot)), sqrt(fmean(target))
 
 
@@ -301,10 +305,12 @@ class _Measures:
     _scene: c.Scenario
 
     def __call__(self, lite: _Fields, full: _Fields) -> _Row:
-        visible = _Visibility(self._scene.scene.target.marker.id)
+        visible = _Visibility(
+            self._scene()["scene"]()["target"]()["marker"]()["id"]
+        )
         robot, target = _Deviation(self._lite, self._full)()
         visibility, gap = _Disagreement(visible)(self._lite, self._full)
-        missed = _Misses(self._scene.run.step)(self._lite, self._full)
+        missed = _Misses(self._scene()["run"]()["step"])(self._lite, self._full)
         equal = all(lite[key] == full[key] for key in _LABELS)
         return {
             "robot_rmse_m": robot,
@@ -380,13 +386,13 @@ class _Outcomes:
     def __call__(self) -> list[str]:
         return [
             "unresolved"
-            if e.fresh is None
+            if e.timing()[2] is None
             else "detected"
-            if e.follow is None
+            if e.timing()[3] is None
             else "predictive"
-            if e.predictive > 0
+            if e.travel()[0] > 0
             else "observation"
-            for e in self._report.episodes
+            for e in self._report[0]
         ]
 
 
@@ -400,11 +406,11 @@ class _Result:
     def __call__(self, data: _Row) -> None:
         result = metrics.score(self._trace)
         data.update(
-            contacts=result.contacts,
-            verdict=result.verdict,
+            contacts=result[1],
+            verdict=result[2],
             recovery=_Outcomes(result)(),
         )
-        if result.verdict == "invalid":
+        if result[2] == "invalid":
             message = "Invalid trial"
             raise ValueError(message)
 
@@ -417,7 +423,7 @@ class _Revisions:
     _synthetic: bool
 
     def __call__(self, revisions: trace.Revisions) -> None:
-        for value in (revisions.controller, revisions.simulator):
+        for value in (revisions()["controller"], revisions()["simulator"]):
             if value.strip() in {"", "unknown"}:
                 message = "Missing source revision"
                 raise ValueError(message)
@@ -464,15 +470,15 @@ class _Evidence:
 
     def __call__(self, data: _Row) -> None:
         data.update(
-            seed=self._trace.scenario.run.seed,
-            controller=self._trace.controller,
-            revision=self._trace.revisions.simulator,
-            controller_revision=self._trace.revisions.controller,
+            seed=self._trace()["scenario"]()["run"]()["seed"],
+            controller=self._trace()["controller"],
+            revision=self._trace()["revisions"]()["simulator"],
+            controller_revision=self._trace()["revisions"]()["controller"],
         )
         if self._trial:
             _Result(self._trace)(data)
-        self._revisions(self._trace.revisions)
-        stream = _Stream(self._trace.events)
+        self._revisions(self._trace()["revisions"])
+        stream = _Stream(self._trace()["events"])
         if not self._trial:
             _Timeline(self._trace)(stream.views())
         count = len(stream.commands())
@@ -494,14 +500,14 @@ class _DesignCheck:
         if self._lite == self._full:
             raise ValueError(_DUPLICATE)
         first, second = (_PolicyKey(side)() for side in sides)
-        scene = self._lite.scenario
-        if scene != self._full.scenario or first != second:
+        scene = self._lite()["scenario"]
+        if scene != self._full()["scenario"] or first != second:
             raise ValueError(_MISMATCH)
-        layout = replace(scene, run=replace(scene.run, seed=0))
+        layout = replace(scene, _run=replace(scene()["run"], _seed=0))
         return (
             layout,
-            self._lite.revisions.simulator,
-            self._full.revisions.simulator,
+            self._lite()["revisions"]()["simulator"],
+            self._full()["revisions"]()["simulator"],
         )
 
 
@@ -544,7 +550,7 @@ class _Evaluation:
 
     def __call__(self, state: _State, row: _Row, sides: _Sides) -> None:
         (lite, path), (full, other) = self._sources
-        a, b = _Stream(lite.events), _Stream(full.events)
+        a, b = _Stream(lite()["events"]), _Stream(full()["events"])
         try:
             design = _DesignCheck(lite, full)((path, other), sides)
             if self._trial:
@@ -552,7 +558,7 @@ class _Evaluation:
                     self._approval,
                     _Object("pair")(self._entry),
                     design,
-                    _Measures(a, b, lite.scenario),
+                    _Measures(a, b, lite()["scenario"]),
                 )(row, sides, state)
             else:
                 _Preflight(a, b)(state[0], design[0])
@@ -576,7 +582,9 @@ class _Measurement:
         resources = self._entry.get("resources")
         if resources is not None:
             sample = _Object("resources")(resources)
-            _Resources(_Cost(self._design[0].run.duration))(sample, row, sides)
+            _Resources(_Cost(self._design[0]()["run"]()["duration"]))(
+                sample, row, sides
+            )
         state[1][case] = self._design
 
 

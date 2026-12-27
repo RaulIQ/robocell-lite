@@ -84,7 +84,7 @@ def test_reset_rewinds_ticks_and_random_draws_even_when_interleaved() -> None:
     setup = camera(Schedule(2, 0.1), Schedule(4, 0))
     first = reset(run, setup)
     start = next(first[0]), next(first[1])
-    other = reset(replace(run, seed=827), setup)
+    other = reset(replace(run, _seed=827), setup)
     next(other[0])
     next(other[1])
     second = reset(run, setup)
@@ -107,7 +107,7 @@ def test_seed_changes_random_draws() -> None:
     setup = camera(Schedule(2, 0.1), Schedule(4, 0))
     assert_that(
         next(reset(run, setup)[1]),
-        is_not(equal_to(next(reset(replace(run, seed=827), setup)[1]))),
+        is_not(equal_to(next(reset(replace(run, _seed=827), setup)[1]))),
         "The random stream did not depend on the seed",
     )
 

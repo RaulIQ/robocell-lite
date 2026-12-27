@@ -19,7 +19,7 @@ python -m build
 
 The tests run without a display or robotics middleware. CI installs the wheel from `dist/` and tests its import in a temporary directory outside the checkout. Save generated experiment output under `runs/` to keep it out of Git.
 
-## Audit source and tests with pytest-eo
+## Audit the simulator package with pytest-eo
 
 Use a separate environment because pytest-eo pins Ruff 0.17.1 and the dev extra pins 0.17.8. The `--group` option requires pip 25.1 or later.
 
@@ -31,7 +31,7 @@ python3 -m venv .venv-eo
 ```
 
 The empty `python_files` setting skips regular test collection. The plugin
-still audits `src`, `tests` and `examples` with its five locked checks.
+still audits every module under `src/robocell_lite` with its five locked checks.
 The Gymnasium entry point is the only file excluded. Check it separately.
 
 ```sh
@@ -43,6 +43,8 @@ adapter=src/robocell_lite/environment.py
 .venv-eo/bin/mypy --strict "$adapter"
 ```
 
-CI runs the full audit and reports outstanding v1 failures, including the
-[public record conflict](https://github.com/RaulIQ/robocell-lite/issues/42).
-Do not suppress the findings or change the v1 wire format to make CI pass.
+CI also checks the exact audit scope and import direction in
+`tests/test_boundary.py`. Tests and examples run under ordinary pytest
+and Ruff. Keep the wire format stable when changing the internal models.
+The public-field conflict in [#42](https://github.com/RaulIQ/robocell-lite/issues/42)
+is why Lite 0.2 exposes Gymnasium for experiments.

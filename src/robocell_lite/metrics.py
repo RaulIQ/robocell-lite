@@ -94,11 +94,11 @@ class _Frames(Iterable[tuple[int, c.Frame]]):
         frames = (
             (index, frame)
             for index, view in enumerate(self._views)
-            for frame in view.samples.frames
+            for frame in view()["samples"]()["frames"]
         )
         for index, frame in frames:
-            if frame.stamp.captured > newest:
-                newest = frame.stamp.captured
+            if frame()["stamp"]()["captured"] > newest:
+                newest = frame()["stamp"]()["captured"]
                 yield index, frame
 
 
@@ -114,13 +114,13 @@ class _Losses(Iterable[tuple[float, int, int]]):
     def __iter__(self) -> Iterator[tuple[float, int, int]]:
         last, lost = -1.0, -1
         for index, frame in _Frames(self._views):
-            seen = any(d.id == self._marker for d in frame.detections)
+            seen = any(d()["id"] == self._marker for d in frame()["detections"])
             if seen and lost >= 0:
                 yield last, lost, index
                 lost = -1
             elif not seen and last >= 0 and lost < 0:
                 lost = index
-            last = frame.stamp.captured if seen else last
+            last = frame()["stamp"]()["captured"] if seen else last
         if lost >= 0:
             yield last, lost, len(self._views)
 
@@ -133,13 +133,22 @@ class _Crosses:
     _precision: int
 
     def __call__(self, bend: c.Bend, start: _Position, end: _Position) -> bool:
-        a = local(bend.center, c.Pose(start.x, start.y, 0))
-        b = local(bend.center, c.Pose(end.x, end.y, 0))
-        scale = max(abs(bend.center.x), abs(bend.center.y), bend.width)
-        if not a.x <= self._precision * ulp(scale) < b.x:
+        a = local(bend()["center"], c.Pose(start()["x"], start()["y"], 0))
+        b = local(bend()["center"], c.Pose(end()["x"], end()["y"], 0))
+        scale = max(
+            abs(bend()["center"]()["x"]),
+            abs(bend()["center"]()["y"]),
+            bend()["width"],
+        )
+        if not a()["x"] <= self._precision * ulp(scale) < b()["x"]:
             return False
-        lateral = a.y if a.x >= 0 else a.y - a.x * (b.y - a.y) / (b.x - a.x)
-        return abs(lateral) <= bend.width / 2
+        lateral = (
+            a()["y"]
+            if a()["x"] >= 0
+            else a()["y"]
+            - a()["x"] * (b()["y"] - a()["y"]) / (b()["x"] - a()["x"])
+        )
+        return abs(lateral) <= bend()["width"] / 2
 
 
 _crosses = _Crosses(8)
@@ -154,16 +163,20 @@ class _Gates:
     _worlds: _Worlds
 
     def __call__(self, bend: c.Bend) -> _Gate:
-        grid = self._views[0].map.grid
-        column, row = cell(grid, bend.probe)
-        index = row * grid.width + column
-        known = (o.time for o in self._views if o.map.cells[index] != -1)
+        grid = self._views[0]()["map"]()["grid"]
+        column, row = cell(grid, bend()["probe"])
+        index = row * grid()["width"] + column
+        known = (
+            o()["time"]
+            for o in self._views
+            if o()["map"]()["cells"][index] != -1
+        )
         discovery = tuple(islice(known, 1))
         target = robot = None
         for (_, a), (time, b) in pairwise(self._worlds.items()):
-            if target is None and _crosses(bend, a.target, b.target):
+            if target is None and _crosses(bend, a()["target"], b()["target"]):
                 target = time
-            if robot is None and _crosses(bend, a.robot, b.robot):
+            if robot is None and _crosses(bend, a()["robot"], b()["robot"]):
                 robot = time
         return discovery[0] if discovery else None, target, robot
 
@@ -179,11 +192,11 @@ class _Extensions:
     def __call__(self, segment: _Views) -> dict[c.Bend, float]:
         extensions: dict[c.Bend, float] = {}
         predictions = (
-            (o.time, p)
+            (o()["time"], p)
             for o in segment[:-1]
-            if o.time in self._decisions
-            for p in self._decisions[o.time].predictions[:1]
-            if p.validated
+            if o()["time"] in self._decisions
+            for p in self._decisions[o()["time"]]()["predictions"][:1]
+            if p()["validated"]
         )
         for time, prediction in predictions:
             crossed = {
@@ -192,7 +205,7 @@ class _Extensions:
                 if gate not in extensions
                 and any(
                     _crosses(gate, start, end)
-                    for start, end in pairwise(prediction.path)
+                    for start, end in pairwise(prediction()["path"])
                 )
             }
             extensions.update(crossed)
@@ -208,18 +221,20 @@ class _Motion:
     _decisions: _Decisions
 
     def __call__(self, start: float, stop: float) -> _Travel:
-        a, b = self._worlds[start].robot, self._worlds[stop].robot
-        distance = hypot(a.x - b.x, a.y - b.y)
+        a, b = self._worlds[start]()["robot"], self._worlds[stop]()["robot"]
+        distance = hypot(a()["x"] - b()["x"], a()["y"] - b()["y"])
         decision = self._decisions.get(start)
-        if not decision or not decision.predictions:
+        if not decision or not decision()["predictions"]:
             return 0.0, distance, 0.0
-        prediction = decision.predictions[0]
-        hold = stop - start if prediction.exhausted and not distance else 0.0
+        prediction = decision()["predictions"][0]
+        hold = (
+            stop - start if prediction()["exhausted"] and not distance else 0.0
+        )
         predictive = (
-            prediction.validated
-            and not prediction.exhausted
-            and decision.mode == "Predict"
-            and len(prediction.path) >= _PATH
+            prediction()["validated"]
+            and not prediction()["exhausted"]
+            and decision()["mode"] == "Predict"
+            and len(prediction()["path"]) >= _PATH
         )
         return (distance, 0.0, hold) if predictive else (0.0, distance, hold)
 
@@ -235,11 +250,13 @@ class _Distance:
     def __call__(self, segment: _Views) -> tuple[float, float, float, int]:
         predictive = observation = hold = 0.0
         for before, after in pairwise(segment):
-            travel, other, waiting = self._motion(before.time, after.time)
+            travel, other, waiting = self._motion(
+                before()["time"], after()["time"]
+            )
             predictive += travel
             observation += other
             hold += waiting
-        start, stop = segment[0].time, segment[-1].time
+        start, stop = segment[0]()["time"], segment[-1]()["time"]
         contacts = sum(start <= t <= stop for t in self._contacts)
         return predictive, observation, hold, contacts
 
@@ -257,21 +274,23 @@ class _Errors(Iterable[tuple[float, bool]]):
     def __iter__(self) -> Iterator[tuple[float, bool]]:
         forecasts: dict[float, c.Point] = {}
         for before, after in pairwise(self._segment):
-            decision = self._decisions.get(before.time)
-            if decision and decision.predictions:
+            decision = self._decisions.get(before()["time"])
+            if decision and decision()["predictions"]:
                 forecasts = {
-                    item.time: item.position
-                    for item in decision.predictions[0].forecasts
-                    if item.time >= before.time
+                    item()["time"]: item()["position"]
+                    for item in decision()["predictions"][0]()["forecasts"]
+                    if item()["time"] >= before()["time"]
                 }
             if not forecasts:
                 continue
-            time = min(after.time, max(forecasts))
+            time = min(after()["time"], max(forecasts))
             if (point := forecasts.get(time)) is not None:
-                truth = self._worlds[after.time].target
+                truth = self._worlds[after()["time"]]()["target"]
                 yield (
-                    hypot(truth.x - point.x, truth.y - point.y),
-                    time == after.time,
+                    hypot(
+                        truth()["x"] - point()["x"], truth()["y"] - point()["y"]
+                    ),
+                    time == after()["time"],
                 )
 
 
@@ -295,12 +314,12 @@ class _Recovery:
     _gates: Mapping[c.Bend, _Gate]
 
     def __call__(self, segment: _Views, recovery: _Views) -> _Outcome:
-        fresh = recovery[0].time if recovery else None
+        fresh = recovery[0]()["time"] if recovery else None
         follow = None
         for reading in recovery:
-            decision = self._decisions.get(reading.time)
-            if decision and decision.mode == "Follow":
-                follow = reading.time
+            decision = self._decisions.get(reading()["time"])
+            if decision and decision()["mode"] == "Follow":
+                follow = reading()["time"]
                 break
         extensions = _Extensions(self._gates, self._decisions)(segment)
         bends = tuple(
@@ -310,7 +329,7 @@ class _Recovery:
                 target,
                 robot,
                 robot is not None
-                and segment[0].time < robot
+                and segment[0]()["time"] < robot
                 and (fresh is None or robot < fresh),
             )
             for gate, (discovered, target, robot) in self._gates.items()
@@ -334,7 +353,7 @@ class _Loss:
         segment: _Views,
         recovery: _Views,
     ) -> Episode:
-        cells = segment[0].map.cells
+        cells = segment[0]()["map"]()["cells"]
         mapped = 1 - cells.count(-1) / len(cells)
         errors = tuple(_Errors(self._worlds, self._decisions, segment))
         accuracy = _AccuracyAt(max(1, len(segment) - 1))
@@ -345,7 +364,7 @@ class _Loss:
             self._contacts,
         )
         return Episode(
-            (last, segment[0].time, mapped),
+            (last, segment[0]()["time"], mapped),
             _Recovery(self._decisions, self._gates)(segment, recovery),
             distance(segment),
             (exact, clamped),
@@ -424,14 +443,17 @@ class _Evaluation:
     _contacts: Sequence[float]
 
     def __call__(self, scenario: c.Scenario) -> Report:
-        ticks, _ = clock.reset(scenario.run, scenario.camera)
+        ticks, _ = clock.reset(scenario()["run"], scenario()["camera"])
         aligned = zip(self._views, self._worlds, ticks, strict=True)
-        if not all(view.time == t == tick[0] for view, t, tick in aligned):
+        if not all(view()["time"] == t == tick[0] for view, t, tick in aligned):
             return (), len(self._contacts), "invalid"
         gate = _Gates(self._views, self._worlds)
-        gates = {bend: gate(bend) for bend in scenario.run.experiment.bends}
+        gates = {
+            bend: gate(bend)
+            for bend in scenario()["run"]()["experiment"]()["bends"]
+        }
         loss = _Loss(self._worlds, self._decisions, self._contacts, gates)
-        marker = scenario.scene.target.marker.id
+        marker = scenario()["scene"]()["target"]()["marker"]()["id"]
         episodes = tuple(_Episodes(self._views, marker, loss))
         verdict = _verdict(episodes, self._contacts) if gates else "unscored"
         return episodes, len(self._contacts), verdict
@@ -447,15 +469,15 @@ class _Scoring:
     def __call__(self, trace: Trace) -> Report:
         contacts: list[float] = []
         worlds: dict[float, c.World] = {}
-        for event in trace.events:
-            data = event.data
-            if data != "finished" and data.kind == "contact":
-                contacts.append(event.time)
-            if data == "finished" or data.kind != "world":
+        for event in trace()["events"]:
+            data = event()["data"]
+            if c.contact(data):
+                contacts.append(event()["time"])
+            if not c.world(data):
                 continue
-            if event.time in worlds:
+            if event()["time"] in worlds:
                 return (), len(contacts), self._verdict
-            worlds[event.time] = data
+            worlds[event()["time"]] = data
         return _Recording(contacts, worlds)(trace)
 
 
@@ -468,24 +490,24 @@ class _Recording:
     _worlds: _Worlds
 
     def __call__(self, trace: Trace) -> Report:
-        marker = trace.scenario.scene.target.marker.id
+        marker = trace()["scenario"]()["scene"]()["target"]()["marker"]()["id"]
         views = [
-            event.data
-            for event in trace.events
-            if event.data != "finished" and event.data.kind == "observation"
+            view
+            for event in trace()["events"]
+            if c.observation(view := event()["data"])
         ]
         decisions = {
-            event.time: event.data
-            for event in trace.events
-            if event.data != "finished"
-            and event.data.kind == "diagnostics"
-            and event.data.id == marker
+            event()["time"]: decision
+            for event in trace()["events"]
+            if c.diagnostics(decision := event()["data"])
+            and decision()["id"] == marker
         }
         invalid: Report = (), len(self._contacts), "invalid"
         if (
             not views
-            or trace.events[-1].data != "finished"
-            or trace.events[-1].time != trace.scenario.run.duration
+            or trace()["events"][-1]()["data"] != "finished"
+            or trace()["events"][-1]()["time"]
+            != trace()["scenario"]()["run"]()["duration"]
         ):
             return invalid
         try:
@@ -494,7 +516,7 @@ class _Recording:
                 self._worlds,
                 decisions,
                 self._contacts,
-            )(trace.scenario)
+            )(trace()["scenario"])
         except (ValueError, IndexError):
             result = invalid
         return result

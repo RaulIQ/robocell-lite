@@ -1,6 +1,7 @@
 """One external policy loop exercises the headless simulator."""
 
 from dataclasses import dataclass, replace
+from decimal import Decimal
 from math import inf, nan
 from pathlib import Path
 from typing import final, override
@@ -19,7 +20,7 @@ def corner() -> c.Scenario:
     return load(Path(__file__).parents[1] / "examples" / "corner.yaml")
 
 
-def trial(policy: c.Controller) -> trace.Trace:
+def trial(policy: c.Policy) -> trace.Trace:
     simulation = Simulation(corner())
     run_trial(simulation, policy, 931)
     return simulation.trace({"name": "test"})
@@ -30,21 +31,23 @@ def trial(policy: c.Controller) -> trace.Trace:
     [(Wait(), False), (Advance(0.5), True)],
 )
 def test_only_moving_reveals_the_hidden_marker(
-    policy: c.Controller,
+    policy: c.Policy,
     *,
     visible: bool,
 ) -> None:
     recording = trial(policy)
-    views = trace.observations(recording, recording.scenario.run.duration)
+    views = trace.observations(
+        recording, recording()["scenario"]()["run"]()["duration"]
+    )
     assert_that(
         (
-            recording.events[1].data,
-            any(f.detections for o in views for f in o.samples.frames),
-            metrics.score(recording).contacts,
+            recording()["events"][1]()["data"],
+            any(f()["detections"] for o in views for f in o()["samples"]()["frames"]),
+            metrics.score(recording)[1],
         ),
         equal_to(
             (
-                c.Capture(views[0].samples.frames[0], "occluded"),
+                c.Capture(views[0]()["samples"]()["frames"][0], "occluded"),
                 visible,
                 0,
             )
@@ -54,12 +57,12 @@ def test_only_moving_reveals_the_hidden_marker(
 
 
 def test_only_advancing_reveals_the_hidden_passage() -> None:
-    grid = corner().scene.grid
+    grid = corner()()["scene"]()["grid"]
     column, row = cell(grid, c.Point(1.7, 0.9))
-    index = row * grid.width + column
+    index = row * grid()["width"] + column
     assert_that(
         [
-            trace.observations(trial(policy), 3)[-1].map.cells[index]
+            trace.observations(trial(policy), 3)[-1]()["map"]()["cells"][index]
             for policy in (Wait(), Advance(0.5))
         ],
         equal_to([-1, 0]),
@@ -82,7 +85,7 @@ def test_another_trial_cannot_change_retained_evidence() -> None:
 
 @final
 @dataclass(frozen=True)
-class Probe(c.Controller):
+class Probe(c.Policy):
     """Collect every input since controller reset."""
 
     _inputs: list[c.Observation]
@@ -106,7 +109,7 @@ def test_only_nonterminal_observations_reach_the_reset_policy() -> None:
     recording = simulation.trace({"name": "probe"})
     assert_that(
         tuple(inputs),
-        equal_to(trace.observations(recording, corner().run.duration)[:-1]),
+        equal_to(trace.observations(recording, corner()()["run"]()["duration"])[:-1]),
         "The policy did not receive exactly the current nonterminal inputs",
     )
 
@@ -114,22 +117,22 @@ def test_only_nonterminal_observations_reach_the_reset_policy() -> None:
 def test_delayed_depth_is_mapped_before_publishing_the_delivery() -> None:
     scenario = corner()
     camera = replace(
-        scenario.camera, depth=c.Schedule(5, 0.2), detection=c.Schedule(10, 0.1)
+        scenario()["camera"], _depth=c.Schedule(5, 0.2), _detection=c.Schedule(10, 0.1)
     )
-    simulation = Simulation(replace(scenario, camera=camera))
+    simulation = Simulation(replace(scenario, _camera=camera))
     first = simulation.reset(seed=11)
     second = simulation.step(c.Command(1, 0))
     third = simulation.step(c.Command(1, 0))
     assert_that(
         (
-            first.samples,
-            second.samples.frames[0].stamp.captured,
-            first.map == second.map,
-            third.samples.scans[0].stamp.captured,
-            third.samples.scans[0].stamp.pose,
-            third.map == first.map,
+            first()["samples"],
+            second()["samples"]()["frames"][0]()["stamp"]()["captured"],
+            first()["map"] == second()["map"],
+            third()["samples"]()["scans"][0]()["stamp"]()["captured"],
+            third()["samples"]()["scans"][0]()["stamp"]()["pose"],
+            third()["map"] == first()["map"],
         ),
-        equal_to((c.Samples(), 0, True, 0, first.pose, False)),
+        equal_to((c.Samples(), 0, True, 0, first()["pose"], False)),
         "Delivery or mapping did not respect latency",
     )
 
@@ -138,32 +141,34 @@ def test_a_swept_contact_precedes_capture_from_the_stopped_pose() -> None:
     scenario = corner()
     wall = c.Wall(c.Point(0.201, -1), c.Point(0.201, 1))
     simulation = Simulation(
-        replace(scenario, scene=replace(scenario.scene, walls=(wall,)))
+        replace(scenario, _scene=replace(scenario()["scene"], _walls=(wall,)))
     )
     first = simulation.reset(seed=13)
     action = c.Action(c.Command(1, 0), c.Diagnostics("Go", "blue"))
     observation = simulation.step(action)
-    events = simulation.trace({"name": "go"}).events
-    stamp = c.Stamp(observation.time, observation.time, observation.pose)
+    events = simulation.trace({"name": "go"})()["events"]
+    stamp = c.Stamp(observation()["time"], observation()["time"], observation()["pose"])
     stop = c.Command(0, 0)
     assert_that(
         (
-            tuple(event.data for event in events),
-            0 < events[6].time < observation.time,
+            tuple(event()["data"] for event in events),
+            0 < events[6]()["time"] < observation()["time"],
         ),
         equal_to(
             (
                 (
-                    c.World(first.pose, scenario.scene.target.pose, stop),
-                    c.Capture(first.samples.frames[0], "occluded"),
-                    c.Capture(first.samples.scans[0], "depth"),
+                    c.World(
+                        first()["pose"], scenario()["scene"]()["target"]()["pose"], stop
+                    ),
+                    c.Capture(first()["samples"]()["frames"][0], "occluded"),
+                    c.Capture(first()["samples"]()["scans"][0], "depth"),
                     first,
-                    action.command,
-                    action.diagnostics,
-                    c.Contact("wall", 0, observation.pose, repeated=False),
-                    c.World(observation.pose, c.Pose(2.01, 1.2, 0), stop),
+                    action()["command"],
+                    action()["diagnostics"],
+                    c.Contact("wall", 0, observation()["pose"], _repeated=False),
+                    c.World(observation()["pose"], c.Pose(2.01, 1.2, 0), stop),
                     c.Capture(c.Frame(stamp, ()), "occluded"),
-                    c.Capture(observation.samples.scans[0], "depth"),
+                    c.Capture(observation()["samples"]()["scans"][0], "depth"),
                     observation,
                 ),
                 True,
@@ -177,8 +182,9 @@ def test_a_swept_contact_precedes_capture_from_the_stopped_pose() -> None:
     "decision",
     [
         c.Command(nan, 0),
+        c.Command(Decimal("0.1"), 0),
         c.Command(0, inf),
-        c.Command(linear=True, angular=0),
+        c.Command(_linear=True, _angular=0),
         42,
         c.Action(c.Command(1, 0), "bad"),
     ],
@@ -191,7 +197,7 @@ def test_bad_commands_cannot_advance_the_tick(
     with pytest.raises(ValueError, match=r"finite number|velocity command"):
         simulation.step(decision)
     assert_that(
-        simulation.step(c.Command(0, 0)).time,
+        simulation.step(c.Command(0, 0))()["time"],
         equal_to(0.1),
         "The clock did not start at the first valid command",
     )
@@ -203,7 +209,7 @@ def test_a_terminal_state_cannot_accept_another_decision() -> None:
     with pytest.raises(RuntimeError, match="finished"):
         simulation.step(c.Command(1, 0))
     assert_that(
-        simulation.trace({"name": "wait"}).events[-1].data,
+        simulation.trace({"name": "wait"})()["events"][-1]()["data"],
         equal_to("finished"),
         "The recording did not end at termination",
     )
@@ -216,8 +222,8 @@ def test_an_uninitialized_simulation_cannot_step() -> None:
 
 def test_exported_loss_metrics_match_offline_scoring(tmp_path: Path) -> None:
     scenario = corner()
-    run = replace(scenario.run, experiment=c.Experiment((c.Dropout(2.2, 2.5),)))
-    simulation = Simulation(replace(scenario, run=run))
+    run = replace(scenario()["run"], _experiment=c.Experiment((c.Dropout(2.2, 2.5),)))
+    simulation = Simulation(replace(scenario, _run=run))
     report = run_trial(simulation, Advance(0.5), 472)
     path = tmp_path / "trace.json"
     revisions = trace.Revisions("abc", "def")
@@ -225,11 +231,11 @@ def test_exported_loss_metrics_match_offline_scoring(tmp_path: Path) -> None:
     saved = trace.read(path)
     assert_that(
         (
-            saved.scenario.run.seed,
-            saved.controller,
-            saved.revisions,
+            saved()["scenario"]()["run"]()["seed"],
+            saved()["controller"],
+            saved()["revisions"],
             metrics.score(saved),
-            len(report.episodes),
+            len(report[0]),
         ),
         equal_to((472, {"speed": 0.5}, revisions, report, 1)),
         "Trace export did not preserve provenance or episode evidence",
@@ -246,8 +252,8 @@ def test_exported_loss_metrics_match_offline_scoring(tmp_path: Path) -> None:
                 c.Prediction(
                     (c.Point(0, 0), c.Point(nan, 1)),
                     (),
-                    validated=True,
-                    exhausted=False,
+                    _validated=True,
+                    _exhausted=False,
                 ),
             ),
         ),
@@ -258,15 +264,15 @@ def test_exported_loss_metrics_match_offline_scoring(tmp_path: Path) -> None:
                 c.Prediction(
                     (),
                     (c.Forecast(inf, c.Point(0, 0)),),
-                    validated=True,
-                    exhausted=False,
+                    _validated=True,
+                    _exhausted=False,
                 ),
             ),
         ),
         c.Diagnostics(
             "Predict",
             "blue",
-            (c.Prediction((), (), validated=True, exhausted=False),) * 2,
+            (c.Prediction((), (), _validated=True, _exhausted=False),) * 2,
         ),
         c.Diagnostics("Predict", "blue", ("bad",)),
         c.Diagnostics("Predict", 42),
@@ -282,9 +288,9 @@ def test_invalid_diagnostics_cannot_corrupt_evidence_or_consume_time(
     with pytest.raises(ValueError, match="diagnostics"):
         simulation.step(c.Action(c.Command(1, 0), diagnostics))
     path = tmp_path / "trace.json"
-    trace.write(path, simulation.trace(before.controller))
+    trace.write(path, simulation.trace(before()["controller"]))
     assert_that(
-        (trace.read(path), simulation.step(c.Command(0, 0)).time),
+        (trace.read(path), simulation.step(c.Command(0, 0))()["time"]),
         equal_to((before, 0.1)),
         "A rejected decision did not leave the trial intact",
     )
@@ -297,7 +303,7 @@ def test_a_trace_cannot_change_with_the_policy_settings() -> None:
     recording = simulation.trace(controller=settings)
     settings["motion"]["speed"] = 0.19
     assert_that(
-        recording.controller,
+        recording()["controller"],
         equal_to({"motion": {"speed": 0.41}}),
         "The trace did not preserve the original policy settings",
     )

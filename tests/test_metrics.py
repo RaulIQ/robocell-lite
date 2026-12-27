@@ -37,13 +37,13 @@ def trial(
     diagnostic: str = "amber",
     truth: bool = True,
 ) -> Trace:
-    scenario = sample().scenario
+    scenario = sample()()["scenario"]
     scenario = replace(
         scenario,
-        camera=replace(scenario.camera, detection=c.Schedule(1, latency)),
+        _camera=replace(scenario()["camera"], _detection=c.Schedule(1, latency)),
     )
     gate = c.Bend(c.Pose(1, 0.5, 0), 0.75, c.Point(1.5, 0.5))
-    run = c.Run(1, 19, 284, c.Experiment(bends=(gate,)))
+    run = c.Run(1, 19, 284, c.Experiment(_bends=(gate,)))
     events: list[c.Event] = []
 
     def emit(
@@ -64,14 +64,15 @@ def trial(
                 detections = (
                     c.Detection(
                         marker if tick == fresh else "amber",
-                        c.Point(target.x, target.y),
+                        c.Point(target()["x"], target()["y"]),
                     ),
                 )
             samples = c.Samples(
                 (c.Frame(c.Stamp(tick - latency, tick, robot), detections),)
             )
         grid = c.Map(
-            scenario.scene.grid, (0, 0 if tick >= known else -1, -1, -1, -1, -1)
+            scenario()["scene"]()["grid"],
+            (0, 0 if tick >= known else -1, -1, -1, -1, -1),
         )
         emit(tick, c.Observation(tick, robot, grid, samples))
         if tick == 1 + latency and mode:
@@ -85,10 +86,10 @@ def trial(
         if tick == follow:
             emit(tick, c.Diagnostics("Follow", diagnostic))
         if tick == 2 and collision:
-            emit(tick, c.Contact("wall", 0, robot, repeated=False))
+            emit(tick, c.Contact("wall", 0, robot, _repeated=False))
     events.append(c.Event(19, len(events), "finished"))
     return Trace(
-        replace(scenario, run=run),
+        replace(scenario, _run=run),
         tuple(events),
         {"name": "synthetic"},
     )
@@ -231,9 +232,9 @@ def test_each_loss_has_a_csv_row_even_without_a_forecast(
 
 def test_premature_terminal_evidence_cannot_pass() -> None:
     source = trial()
-    shortened = (*source.events[:-3], replace(source.events[-1], time=18))
+    shortened = (*source()["events"][:-3], replace(source()["events"][-1], _time=18))
     assert_that(
-        score(replace(source, events=shortened))[2],
+        score(replace(source, _events=shortened))[2],
         equal_to("invalid"),
         "The incomplete trial did not report invalid evidence",
     )
@@ -242,8 +243,10 @@ def test_premature_terminal_evidence_cannot_pass() -> None:
 def test_an_unseen_probe_cannot_replace_the_required_gate_crossing() -> None:
     source = trial()
     gate = c.Bend(c.Pose(1, 1.5, 0), 0.1, c.Point(1.5, 1.5))
-    run = replace(source.scenario.run, experiment=c.Experiment(bends=(gate,)))
-    invalid = replace(source, scenario=replace(source.scenario, run=run))
+    run = replace(
+        source()["scenario"]()["run"], _experiment=c.Experiment(_bends=(gate,))
+    )
+    invalid = replace(source, _scenario=replace(source()["scenario"], _run=run))
     assert_that(
         score(invalid)[2],
         equal_to("invalid"),
@@ -254,8 +257,10 @@ def test_an_unseen_probe_cannot_replace_the_required_gate_crossing() -> None:
 def test_robot_crossing_is_reported_but_not_required() -> None:
     source = trial()
     gate = c.Bend(c.Pose(1.15, 0.5, 0), 0.75, c.Point(1.5, 0.5))
-    run = replace(source.scenario.run, experiment=c.Experiment(bends=(gate,)))
-    result = score(replace(source, scenario=replace(source.scenario, run=run)))
+    run = replace(
+        source()["scenario"]()["run"], _experiment=c.Experiment(_bends=(gate,))
+    )
+    result = score(replace(source, _scenario=replace(source()["scenario"], _run=run)))
     assert_that(
         (result[2], result[0][0].bends()[0][-1]),
         equal_to(("pass", False)),
@@ -265,17 +270,17 @@ def test_robot_crossing_is_reported_but_not_required() -> None:
 
 def test_stale_delivery_cannot_end_a_loss() -> None:
     source = trial()
-    events = list(source.events)
+    events = list(source()["events"])
     view = observations(source, until=3)[-1]
-    frame = view.samples.frames[0]
-    stale = replace(frame, stamp=replace(frame.stamp, captured=0))
-    index = next(i for i, event in enumerate(events) if event.data is view)
+    frame = view()["samples"]()["frames"][0]
+    stale = replace(frame, _stamp=replace(frame()["stamp"], _captured=0))
+    index = next(i for i, event in enumerate(events) if event()["data"] is view)
     events[index] = replace(
         events[index],
-        data=replace(view, samples=c.Samples((stale,))),
+        _data=replace(view, _samples=c.Samples((stale,))),
     )
     assert_that(
-        score(replace(source, events=tuple(events)))[0][0].timing()[2],
+        score(replace(source, _events=tuple(events)))[0][0].timing()[2],
         equal_to(None),
         "The stale frame did not leave the loss unresolved",
     )
@@ -283,9 +288,9 @@ def test_stale_delivery_cannot_end_a_loss() -> None:
 
 def test_a_missing_world_and_observation_pair_invalidates_the_trial() -> None:
     source = trial()
-    events = tuple(event for event in source.events if event.time != 2)
+    events = tuple(event for event in source()["events"] if event()["time"] != 2)
     assert_that(
-        score(replace(source, events=events))[2],
+        score(replace(source, _events=events))[2],
         equal_to("invalid"),
         "The missing tick did not invalidate the trial",
     )

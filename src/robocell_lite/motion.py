@@ -40,15 +40,15 @@ class Motion(_Trajectory):
     @override
     def at(self, elapsed: float) -> Pose:
         """Return the pose at elapsed seconds from the start of this tick."""
-        half = self._twist.angular * elapsed / 2
-        distance = self._twist.linear * elapsed
+        half = self._twist()["angular"] * elapsed / 2
+        distance = self._twist()["linear"] * elapsed
         if half:
             distance *= sin(half) / half
-        heading = self._origin.yaw + half
+        heading = self._origin()["yaw"] + half
         return Pose(
-            self._origin.x + distance * cos(heading),
-            self._origin.y + distance * sin(heading),
-            self._origin.yaw + 2 * half,
+            self._origin()["x"] + distance * cos(heading),
+            self._origin()["y"] + distance * sin(heading),
+            self._origin()["yaw"] + 2 * half,
         )
 
 
@@ -63,12 +63,14 @@ class _Request:
         if not isfinite(request):
             message = "Motion command must be finite"
             raise ValueError(message)
-        goal = max(-self._limits.speed, min(self._limits.speed, request))
+        goal = max(
+            -self._limits()["speed"], min(self._limits()["speed"], request)
+        )
         if speed * goal < 0:
             goal = 0.0
         if abs(goal) > abs(speed):
-            return goal, self._limits.acceleration
-        return goal, self._limits.braking
+            return goal, self._limits()["acceleration"]
+        return goal, self._limits()["braking"]
 
 
 @final
@@ -112,15 +114,15 @@ class _Drive:
             raise ValueError(message)
         pose, velocity = state
         linear, speed = self._axis(
-            robot.linear,
-            velocity.linear,
-            command.linear,
+            robot()["linear"],
+            velocity()["linear"],
+            command()["linear"],
             step,
         )
         angular, rate = self._axis(
-            robot.angular,
-            velocity.angular,
-            command.angular,
+            robot()["angular"],
+            velocity()["angular"],
+            command()["angular"],
             step,
         )
         return Motion(pose, Command(linear, angular), Command(speed, rate))
@@ -134,14 +136,16 @@ class _Script:
     _rest: Command
 
     def __call__(self, target: Target, pose: Pose, time: float) -> Motion:
-        low, high = 0, len(target.script)
+        low, high = 0, len(target()["script"])
         while low < high:
             middle = (low + high) // 2
-            if time < target.script[middle].time:
+            if time < target()["script"][middle]()["time"]:
                 high = middle
             else:
                 low = middle + 1
-        command = target.script[low - 1].command if low else self._rest
+        command = (
+            target()["script"][low - 1]()["command"] if low else self._rest
+        )
         return Motion(pose, command, command)
 
 

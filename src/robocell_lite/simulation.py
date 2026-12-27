@@ -1,8 +1,9 @@
 """Headless trials driven by commands at virtual tick boundaries."""
 
-from collections.abc import Generator, Mapping
+from collections.abc import Callable, Generator, Iterator, Mapping
+from contextvars import Context, ContextVar
 from copy import deepcopy
-from dataclasses import asdict, dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Literal, Protocol, final, override
 
 from robocell_lite import (
@@ -15,8 +16,11 @@ from robocell_lite import (
     sensors,
 )
 from robocell_lite import contracts as c
+from robocell_lite.advance import Advance
 from robocell_lite.trace import Revisions, Trace
+from robocell_lite.wait import Wait
 
+__all__ = ["Advance", "Simulation", "Wait", "run_trial"]
 _UNKNOWN = Revisions()
 _INVALID = "Expected a velocity command or action with diagnostics"
 _Decision = c.Command | c.Action
@@ -51,70 +55,172 @@ class _Record:
 
 @final
 @dataclass(frozen=True, slots=True)
-class _Steps:
-    """Run the private world and deliver one observation per tick."""
+class _Readings:
+    """Schedule each sample for delivery on its own sensor clock."""
 
     _scenario: c.Scenario
+    _record: _Record
 
     def __call__(
         self,
-        events: _Journal,
-    ) -> Generator[c.Observation, _Decision, None]:
-        record = _Record(events)
-        scenario = self._scenario
-        run, scene = scenario.run, scenario.scene
-        ticks = clock.reset(run, scenario.camera).ticks
-        tick = next(ticks)
-        world = c.World(scene.robot.pose, scene.target.pose, c.Command(0, 0))
-        coverage = mapping.reset(scene.grid, scenario.camera.optics)
-        frames: dict[float, tuple[c.Frame, ...]] = {}
-        scans: dict[float, tuple[c.Scan, ...]] = {}
+        world: c.World,
+        tick: clock.Tick,
+        frames: dict[float, tuple[c.Frame, ...]],
+        scans: dict[float, tuple[c.Scan, ...]],
+    ) -> c.Samples:
+        time = tick[0]
+        self._record(time, world)
+        for capture in sensors.capture(self._scenario, world, tick):
+            self._record(time, capture)
+            sample = capture()["sample"]
+            delivered = sample()["stamp"]()["delivered"]
+            if c.frame(sample):
+                frames[delivered] = (sample,)
+            elif c.scan(sample):
+                scans[delivered] = (sample,)
+        return c.Samples(frames.pop(time, ()), scans.pop(time, ()))
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class _Decisions:
+    """Keep the request and its optional diagnostics in trace order."""
+
+    _record: _Record
+
+    def __call__(self, time: float, decision: _Decision) -> c.Command:
+        if c.action(decision):
+            self._record(time, decision()["command"])
+            self._record(time, decision()["diagnostics"])
+            return decision()["command"]
+        if c.command(decision):
+            self._record(time, decision)
+            return decision
+        raise ValueError(_INVALID)
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class _Physics:
+    """Advance the swept trajectories up to the first contact."""
+
+    _scene: c.Scene
+    _step: float
+    _record: _Record
+
+    def __call__(
+        self,
+        state: tuple[c.World, tuple[c.Contact, ...]],
+        command: c.Command,
+        time: float,
+        following: float,
+    ) -> tuple[c.World, tuple[c.Contact, ...]]:
+        world, previous = state
+        robot = motion.drive(
+            self._scene()["robot"],
+            (world()["robot"], world()["velocity"]),
+            command,
+            self._step,
+        )
+        target = motion.script(self._scene()["target"], world()["target"], time)
+        result = collision.sweep(
+            self._scene, (robot, target), self._step, previous
+        )
+        after, elapsed, contacts = result()
+        for contact in contacts:
+            self._record(min(following, time + elapsed), contact)
+        return after, contacts
+
+
+_Pending = tuple[
+    dict[float, tuple[c.Frame, ...]], dict[float, tuple[c.Scan, ...]]
+]
+_Steps = Generator[c.Observation, _Decision, None]
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class _Publish:
+    """Update occupancy before publishing deliveries on the current tick."""
+
+    _record: _Record
+    _readings: _Readings
+
+    def __call__(
+        self,
+        tick: clock.Tick,
+        world: c.World,
+        coverage: mapping.Coverage,
+        pending: _Pending,
+    ) -> tuple[c.Observation, mapping.Coverage]:
+        samples = self._readings(world, tick, *pending)
+        for scan in samples()["scans"]:
+            coverage = mapping.integrate(coverage, scan)
+        observation = c.Observation(
+            tick[0], world()["robot"], coverage()["map"], samples
+        )
+        self._record(tick[0], observation)
+        if tick[2]:
+            self._record(tick[0], "finished")
+        return observation, coverage
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class _Loop:
+    """Deliver the final observation without requesting another command."""
+
+    _decide: _Decisions
+    _publish: _Publish
+    _advance: _Physics
+
+    def __call__(
+        self,
+        ticks: Iterator[clock.Tick],
+        world: c.World,
+        coverage: mapping.Coverage,
+    ) -> _Steps:
+        pending: _Pending = ({}, {})
         contacts: tuple[c.Contact, ...] = ()
+        tick = next(ticks)
         while True:
-            record(tick.time, world)
-            for capture in sensors.capture(scenario, world, tick):
-                record(tick.time, capture)
-                match capture.sample:
-                    case c.Frame(stamp):
-                        frames[stamp.delivered] = (capture.sample,)
-                    case c.Scan(stamp):
-                        scans[stamp.delivered] = (capture.sample,)
-            samples = c.Samples(
-                frames.pop(tick.time, ()),
-                scans.pop(tick.time, ()),
+            observation, coverage = self._publish(
+                tick, world, coverage, pending
             )
-            for scan in samples.scans:
-                coverage = mapping.integrate(coverage, scan)
-            observation = c.Observation(
-                tick.time,
-                world.robot,
-                coverage.map,
-                samples,
-            )
-            record(tick.time, observation)
-            if tick.finished:
-                record(tick.time, "finished")
             decision = yield observation
-            match decision:
-                case c.Action(command, diagnostics):
-                    record(tick.time, command)
-                    record(tick.time, diagnostics)
-                case command:
-                    record(tick.time, command)
-            robot = motion.drive(
-                scene.robot,
-                world.robot,
-                world.velocity,
-                command,
-                run.step,
-            )
-            target = motion.script(scene.target, world.target, tick.time)
-            result = collision.sweep(scene, robot, target, run.step, contacts)
-            world, contacts = result.world, result.contacts
+            command = self._decide(tick[0], decision)
             following = next(ticks)
-            for contact in contacts:
-                record(min(following.time, tick.time + result.elapsed), contact)
+            world, contacts = self._advance(
+                (world, contacts), command, tick[0], following[0]
+            )
             tick = following
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class _Start:
+    """Create independent world, map, clocks and evidence for a new run."""
+
+    _scenario: c.Scenario
+
+    def __call__(self, events: _Journal) -> _Steps:
+        scenario = self._scenario
+        run, scene = scenario()["run"], scenario()["scene"]
+        record = _Record(events)
+        loop = _Loop(
+            _Decisions(record),
+            _Publish(record, _Readings(scenario, record)),
+            _Physics(scene, run()["step"], record),
+        )
+        return loop(
+            clock.reset(run, scenario()["camera"])[0],
+            c.World(
+                scene()["robot"]()["pose"],
+                scene()["target"]()["pose"],
+                c.Command(0, 0),
+            ),
+            mapping.reset(scene()["grid"], scenario()["camera"]()["optics"]),
+        )
 
 
 @final
@@ -122,24 +228,30 @@ class _Steps:
 class _Validated:
     """Reject malformed commands and diagnostics before advancing time."""
 
-    _decision: object
+    _decision: _Decision
 
     def __call__(self) -> _Decision:
-        match self._decision:
-            case c.Command(linear, angular):
-                records.number(linear)
-                records.number(angular)
+        try:
+            if c.command(self._decision):
+                records.number(self._decision()["linear"])
+                records.number(self._decision()["angular"])
                 return self._decision
-            case c.Action(c.Command(), c.Diagnostics()):
-                return records.action(asdict(self._decision))
-            case _:
-                raise ValueError(_INVALID)
+            if (
+                c.action(self._decision)
+                and c.command(self._decision()["command"])
+                and c.diagnostics(self._decision()["diagnostics"])
+            ):
+                return records.action(records.wire(self._decision))
+        except (AttributeError, TypeError) as error:
+            raise ValueError(_INVALID) from error
+        raise ValueError(_INVALID)
 
 
 class _Trial(Protocol):
     """Run a trial and preserve its evaluator evidence."""
 
     def reset(self, seed: int) -> c.Observation: ...
+    def finished(self) -> bool: ...
     def step(self, decision: _Decision) -> c.Observation: ...
     def trace(
         self,
@@ -149,69 +261,47 @@ class _Trial(Protocol):
     def metrics(self) -> metrics.Report: ...
 
 
-@final
-@dataclass(frozen=True, slots=True)
-class Wait(c.Controller):
-    """Hold the initial viewpoint."""
-
-    @override
-    def reset(self) -> None:
-        pass
-
-    @override
-    def step(self, observation: c.Observation) -> c.Command:
-        return c.Command(0, 0)
+_Session = tuple[c.Scenario, list[c.Event], _Steps]
+_CURRENT: ContextVar[_Session] = ContextVar("trial")
 
 
 @final
 @dataclass(frozen=True, slots=True)
-class Advance(c.Controller):
-    """Request a constant forward speed in metres per second."""
-
-    speed: float = 0.5
-
-    @override
-    def reset(self) -> None:
-        pass
-
-    @override
-    def step(self, observation: c.Observation) -> c.Command:
-        return c.Command(self.speed, 0)
-
-
-@final
 class Simulation(_Trial):
-    """One resettable trial with private world state and ordered evidence."""
+    """Own a separate trial context for each running environment."""
 
-    def __init__(self, scenario: c.Scenario) -> None:
-        """Keep the supplied inputs until the first reset."""
-        self._scenario = scenario
-        self._events: list[c.Event] = []
+    _scenario: c.Scenario
+    _context: Context = field(default_factory=Context, init=False)
 
     @override
     def reset(self, seed: int) -> c.Observation:
         """Start a fresh trial at time zero with empty queues and map."""
-        run = replace(self._scenario.run, seed=records.integer(seed))
-        self._scenario = replace(self._scenario, run=run)
-        self._events = []
-        self._steps = _Steps(self._scenario)(self._events)
-        return next(self._steps)
-
-    @property
-    def finished(self) -> bool:
-        """Report whether the final observation has been delivered."""
-        return bool(self._events) and self._events[-1].data == "finished"
+        run = replace(self._scenario()["run"], _seed=records.integer(seed))
+        scenario = replace(self._scenario, _run=run)
+        events: list[c.Event] = []
+        steps = _Start(scenario)(events)
+        first = next(steps)
+        self._context.run(_CURRENT.set, (scenario, events, steps))
+        return first
 
     @override
-    def step(self, decision: c.Command | c.Action) -> c.Observation:
+    def finished(self) -> bool:
+        """Report whether the final observation has been delivered."""
+        return (
+            _CURRENT in self._context
+            and self._context[_CURRENT][1][-1]()["data"] == "finished"
+        )
+
+    @override
+    def step(self, decision: _Decision) -> c.Observation:
         """Run one tick using the validated controller decision."""
-        if not self._events:
+        if _CURRENT not in self._context:
             message = "Call reset before stepping the simulation"
             raise RuntimeError(message)
-        if self.finished:
+        if self.finished():
             message = "Cannot step a finished simulation"
             raise RuntimeError(message)
-        return self._steps.send(_Validated(decision)())
+        return self._context[_CURRENT][2].send(_Validated(decision)())
 
     @override
     def trace(
@@ -220,11 +310,13 @@ class Simulation(_Trial):
         revisions: Revisions = _UNKNOWN,
     ) -> Trace:
         """Snapshot the resolved trial, including private events."""
+        if _CURRENT not in self._context:
+            return Trace(
+                self._scenario, (), deepcopy(dict(controller)), revisions
+            )
+        scenario, events, _ = self._context[_CURRENT]
         return Trace(
-            self._scenario,
-            tuple(self._events),
-            deepcopy(dict(controller)),
-            revisions,
+            scenario, tuple(events), deepcopy(dict(controller)), revisions
         )
 
     @override
@@ -233,14 +325,21 @@ class Simulation(_Trial):
         return metrics.score(self.trace({}))
 
 
-def run_trial(
-    simulation: Simulation,
-    controller: c.Controller,
-    seed: int,
-) -> metrics.Report:
-    """Reset both parties, then deliver only public nonterminal observations."""
-    controller.reset()
-    observation = simulation.reset(seed)
-    while not simulation.finished:
-        observation = simulation.step(controller.step(observation))
-    return simulation.metrics()
+@final
+@dataclass(frozen=True, slots=True)
+class _TrialRun:
+    """Run a policy to completion and score only the recorded evidence."""
+
+    _score: Callable[[Trace], metrics.Report]
+
+    def __call__(
+        self, simulation: Simulation, controller: c.Policy, seed: int
+    ) -> metrics.Report:
+        controller.reset()
+        observation = simulation.reset(seed)
+        while not simulation.finished():
+            observation = simulation.step(controller.step(observation))
+        return self._score(simulation.trace({}))
+
+
+run_trial = _TrialRun(metrics.score)

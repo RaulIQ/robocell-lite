@@ -111,18 +111,18 @@ class _Trial:
     def __call__(self, policy: Advance | Wait, settings: _Row) -> _Row:
         simulation = Simulation(self._inputs)
         wall, cpu = perf_counter(), process_time()
-        report = run_trial(simulation, policy, self._inputs.run.seed)
+        report = run_trial(simulation, policy, self._inputs()["run"]()["seed"])
         elapsed, cost = perf_counter() - wall, process_time() - cpu
         peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
         revisions = trace.Revisions(self._revision, self._revision)
         trace.write(_TRACE, simulation.trace(settings, revisions))
         metrics.write(_METRICS, report)
         return {
-            "seed": self._inputs.run.seed,
-            "verdict": report.verdict,
-            "contacts": report.contacts,
-            "episodes": len(report.episodes),
-            "simulated_s": self._inputs.run.duration,
+            "seed": self._inputs()["run"]()["seed"],
+            "verdict": report[2],
+            "contacts": report[1],
+            "episodes": len(report[0]),
+            "simulated_s": self._inputs()["run"]()["duration"],
             "wall_s": elapsed,
             "cpu_s": cost,
             "peak_rss_bytes": peak if sys.platform == "darwin" else peak * 1024,
@@ -141,7 +141,7 @@ class _Request:
     def __call__(self, seed: object) -> _Row:
         try:
             inputs = _Inputs(self._path)(seed)
-            seed = inputs.run.seed
+            seed = inputs()["run"]()["seed"]
             scenario.dump(_INPUT, inputs)
             benchmark.clearance(inputs)
             policy, settings = _Policy(self._label)()
@@ -174,8 +174,8 @@ class _Inputs:
         inputs = scenario.load(self._path)
         if seed is None:
             return inputs
-        run = replace(inputs.run, seed=records.integer(seed))
-        return replace(inputs, run=run)
+        run = replace(inputs()["run"], _seed=records.integer(seed))
+        return replace(inputs, _run=run)
 
 
 @final
@@ -337,9 +337,9 @@ class _Comparison:
         result = json.loads((self._folder / _MANIFEST).read_text("utf-8"))
         fields = ("verdict", "contacts", "episodes", "simulated_s")
         if (
-            previous.scenario != current.scenario
-            or previous.controller != current.controller
-            or previous.events != current.events
+            previous()["scenario"] != current()["scenario"]
+            or previous()["controller"] != current()["controller"]
+            or previous()["events"] != current()["events"]
             or any(results.get(field) != result[field] for field in fields)
             or (self._original / _METRICS).read_bytes()
             != (self._folder / _METRICS).read_bytes()

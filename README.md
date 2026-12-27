@@ -12,8 +12,9 @@ python examples/recovery.py robocell_lite.environment:RoboCellLite-Recovery-v0
 ```
 
 The same client runs on RoboCell by changing the environment ID. Lite needs
-no ROS 2, Nav2, RTAB-Map, MuJoCo, Docker or display server. The existing
-Python v1 interface, predictors and replay tools work without Gymnasium.
+no ROS 2, Nav2, RTAB-Map, MuJoCo, Docker or display server. Gymnasium is the
+supported Python API for running experiments. The batch, prediction and
+replay tools also work with the base installation.
 
 The first example asks how a robot can predict a moving target's trajectory
 and find it again after losing sight of it.
@@ -23,36 +24,19 @@ To isolate prediction error, compare forecasts from the same observations.
 
 ## Try a hidden corner
 
-From the repository root with Python 3.12 or later, install Lite and compare two controllers in the [same scene](examples/corner.yaml).
+Run the two built-in policies in the [same scene](examples/corner.yaml)
+using Python 3.12 or later and a fresh output directory.
 
 ```sh
-python3 -m venv .venv
-. .venv/bin/activate
-python -m pip install -e .
-python - <<'PY'
-from pathlib import Path
-from tempfile import mkdtemp
-from robocell_lite import metrics, trace
-from robocell_lite.scenario import load
-from robocell_lite.simulation import Advance, Simulation, Wait, run_trial
-
-scenario = load("examples/corner.yaml")
-simulation = Simulation(scenario)
-Path("runs").mkdir(exist_ok=True)
-output = Path(mkdtemp(dir="runs"))
-print(output)
-for name, policy, speed in (("wait", Wait(), 0), ("advance", Advance(0.5), 0.5)):
-    report = run_trial(simulation, policy, seed=284)
-    recording = simulation.trace({"name": name, "speed": speed})
-    views = trace.observations(recording, until=scenario.run.duration)
-    seen = [o.time for o in views if any(f.detections for f in o.samples.frames)]
-    print(name, seen[:1], report.contacts)
-    trace.write(output / f"{name}.json", recording)
-    metrics.write(output / f"{name}.csv", report)
-PY
+python -m robocell_lite.batch run runs/corner examples/corner.yaml \
+  --controller wait --controller advance:0.5 --seed 284
+cat runs/corner/summary.csv
 ```
 
-The wall hides the marker initially. Waiting produces `wait [] 0`. Moving at a requested 0.5 m/s reveals the passage and produces `advance [1.2] 0`. The list shows the first detection time in seconds. Neither run has a contact. The episode CSVs have only headers because neither controller loses a previously seen marker.
+The wall hides the marker initially. Waiting keeps it hidden. Moving at a
+requested 0.5 m/s reveals the passage at 1.2 s. Neither robot makes contact.
+Both episode CSVs have only headers because neither controller loses a
+previously seen marker.
 
 ## Compare two predictors
 
@@ -69,41 +53,38 @@ velocity. The target either keeps moving or stops while hidden. Inspect
 [offline viewer](docs/viewer.md) can show the hidden stop to the evaluator.
 Keep this truth layer away from predictors.
 
-## Python v1 interface
+## Move an existing policy to Gymnasium
 
-The stable [version 1 contract](docs/contracts.md) separates controller inputs
-from evaluator evidence. An external controller implements `reset()` and
-`step(observation)`. Return a `Command` with forward velocity in m/s and yaw
-rate in rad/s, or an `Action` with a command and diagnostics for scoring.
-Only the command affects motion. These types live in `robocell_lite.contracts`.
+Lite 0.2 changes the Python API. Install the `gym` extra and see the
+[Recovery-v0 contract](docs/recovery.md) for action limits, observation
+shapes, identity checks and episode end conditions. The [example
+client](examples/recovery.py) runs unchanged on both simulators.
 
 ```python
-# Equivalent to the run_trial helper above.
-def run_trial(simulation, controller, seed):
-    controller.reset()
-    observation = simulation.reset(seed=seed)
-    while not simulation.finished:
-        command = controller.step(observation)
-        observation = simulation.step(command)
-    return simulation.metrics()
+import gymnasium as gym
+import numpy as np
+
+with gym.make("robocell_lite.environment:RoboCellLite-Recovery-v0") as env:
+    view, info = env.reset(seed=284)
+    while True:
+        action = np.array([0.04, 0.0], dtype=np.float32)
+        view, reward, terminated, truncated, info = env.step(action)
+        if terminated or truncated:
+            break
 ```
 
-At reset, the clock starts at zero with fresh queues, map and trace.
-Each immutable `Observation` contains time, robot pose, the accumulated map
-and newly delivered frames and scans. A frame without detections means a
-sampled miss. No frame means no new delivery. Use capture times to estimate
-velocity and delivery times to decide when evidence becomes available.
+Replace `pose.x` with `view["pose"][0]` and return a velocity array in m/s
+and rad/s. Use `view["frame"][0]` to distinguish no delivery (0), a sampled
+miss (1) and a fresh detection (2). The map keeps unknown cells at −1.
+Recovery-v0 uses a fixed scene. For configurable YAML scenarios, keep using
+the [batch commands](docs/batch.md).
 
-Each command advances one fixed step. Lite resolves contacts, captures due
-samples and integrates delivered depth before publishing the next observation.
-The terminal observation is recorded without requesting another command.
-
-Only the experiment owner should call `simulation.trace(settings, revisions)`.
-Supply JSON controller settings and `trace.Revisions(simulator_sha, controller_sha)`
-when available. The corner example leaves revisions explicitly unknown.
-For [replay](docs/trace.md), pass only individual observations through the
-current delivery time. The scenario, true target poses, unseen walls, future
-commands and reasons for misses are private. The API assumes cooperative code.
+The old Python record constructors, public fields, `dataclasses.replace`
+keywords and `Simulation` loop are outside the supported interface.
+Existing [scenario files](docs/scenarios.md), [recordings](docs/trace.md)
+and metric CSVs retain their original formats. See the [internal simulation
+contract](docs/contracts.md) for the separation between observations and
+private scoring evidence.
 
 ## Model and adjustable inputs
 

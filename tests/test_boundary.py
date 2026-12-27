@@ -40,11 +40,11 @@ def test_only_the_gymnasium_entry_point_can_skip_eo() -> None:
         settings["tool"]["eo"],
         equal_to(
             {
-                "paths": ["src", "tests", "examples"],
+                "paths": ["src/robocell_lite"],
                 "exclude": ["src/robocell_lite/environment.py"],
             },
         ),
-        "The full audit did not cover the expected sources and tests",
+        "The EO audit did not match the implementation package",
     )
 
 

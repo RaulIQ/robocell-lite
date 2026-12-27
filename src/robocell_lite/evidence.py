@@ -1,7 +1,7 @@
 """Version 1 event encoding and validation."""
 
 from collections.abc import Callable, Iterator
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from itertools import chain
 from typing import Literal, Protocol, final, override
 
@@ -10,6 +10,7 @@ from robocell_lite.records import (
     command,
     diagnostics,
     flag,
+    grid,
     integer,
     many,
     number,
@@ -18,6 +19,7 @@ from robocell_lite.records import (
     record,
     text,
     version,
+    wire,
 )
 
 
@@ -56,7 +58,14 @@ _ray = record(
     status=_Choice(("hit", "miss", "blind", "invalid")),
 )
 _scan = record(c.Scan, stamp=_stamp, rays=many(_ray))
-_samples = record(c.Samples, frames=many(_frame), scans=many(_scan))
+samples = record(c.Samples, frames=many(_frame), scans=many(_scan))
+observation = record(
+    c.Observation,
+    time=number,
+    pose=pose,
+    map=record(c.Map, grid=grid, cells=many(integer)),
+    samples=samples,
+)
 _payloads: dict[str, Callable[[object], _Data]] = {
     "world": record(c.World, robot=pose, target=pose, velocity=command),
     "frame": record(
@@ -94,10 +103,10 @@ class _Image:
     _previous: _Cells
 
     def __call__(self, occupancy: c.Map) -> str:
-        if occupancy.grid != self._grid:
+        if occupancy()["grid"] != self._grid:
             message = "Observation grid differs from the scenario"
             raise ValueError(message)
-        cells = occupancy.cells
+        cells = occupancy()["cells"]
         if cells is not self._previous and any(v is False for v in cells):
             raise ValueError(_INVALID)
         try:
@@ -108,47 +117,6 @@ class _Image:
             )
         except KeyError as error:
             raise ValueError(_INVALID) from error
-
-
-@final
-@dataclass(frozen=True, slots=True)
-class _Tag:
-    """Choose the v1 discriminator for a private or commanded event."""
-
-    _data: _Data
-
-    def __call__(self) -> str:
-        match self._data:
-            case c.World():
-                tag = "world"
-            case c.Capture(c.Frame()):
-                tag = "frame"
-            case c.Capture(c.Scan()):
-                tag = "scan"
-            case _:
-                tag = _Decision(self._data)()
-        return tag
-
-
-@final
-@dataclass(frozen=True, slots=True)
-class _Decision:
-    """Name an action, its diagnostics or a contact."""
-
-    _data: object
-
-    def __call__(self) -> str:
-        match self._data:
-            case c.Command():
-                tag = "command"
-            case c.Diagnostics():
-                tag = "diagnostics"
-            case c.Contact():
-                tag = "contact"
-            case _:
-                message = "Unknown event data"
-                raise ValueError(message)
-        return tag
 
 
 @final
@@ -167,7 +135,10 @@ class _Occupancy:
             except KeyError as error:
                 message = "invalid map cell"
                 raise ValueError(message) from error
-        if not cells or len(cells) != self._grid.width * self._grid.height:
+        if (
+            not cells
+            or len(cells) != self._grid()["width"] * self._grid()["height"]
+        ):
             message = "map size differs from the scenario"
             raise ValueError(message)
         return c.Map(self._grid, cells)
@@ -190,7 +161,7 @@ class _Contents:
                     time=number,
                     pose=pose,
                     map=self._map,
-                    samples=_samples,
+                    samples=samples,
                 )
                 data: _Payload = parse(entries["observation"])
             case {**entries} if (
@@ -234,13 +205,18 @@ class _Delivery:
     _time: float
 
     def __call__(self, view: c.Observation) -> None:
-        if view.time != self._time:
+        if view()["time"] != self._time:
             message = "Observation time differs from event time"
             raise ValueError(message)
-        frames = (frame.stamp for frame in view.samples.frames)
-        scans = (scan.stamp for scan in view.samples.scans)
+        frames = (frame()["stamp"] for frame in view()["samples"]()["frames"])
+        scans = (scan()["stamp"] for scan in view()["samples"]()["scans"])
         for stamp in chain(frames, scans):
-            if not 0 <= stamp.captured <= stamp.delivered == self._time:
+            if (
+                not 0
+                <= stamp()["captured"]
+                <= stamp()["delivered"]
+                == self._time
+            ):
                 message = "Invalid sample delivery time"
                 raise ValueError(message)
 
@@ -255,12 +231,12 @@ class _Sequence:
     def __call__(self) -> None:
         time, sequence = 0.0, -1
         for event in self._events:
-            if event.sequence <= sequence or event.time < time:
+            if event()["sequence"] <= sequence or event()["time"] < time:
                 message = "Invalid event sequence or time"
                 raise ValueError(message)
-            _Stamp(event.time)(event.data)
-            time, sequence = event.time, event.sequence
-        if any(event.data == "finished" for event in self._events[:-1]):
+            _Stamp(event()["time"])(event()["data"])
+            time, sequence = event()["time"], event()["sequence"]
+        if any(event()["data"] == "finished" for event in self._events[:-1]):
             message = "Unexpected event after finished"
             raise ValueError(message)
 
@@ -273,14 +249,40 @@ class _Stamp:
     _time: float
 
     def __call__(self, data: _Payload) -> None:
-        match data:
-            case c.Observation():
-                _Delivery(self._time)(data)
-            case c.Capture(sample):
-                stamp = sample.stamp
-                if not stamp.captured == self._time <= stamp.delivered:
-                    message = "Invalid capture time"
-                    raise ValueError(message)
+        if c.observation(data):
+            _Delivery(self._time)(data)
+        elif c.capture(data):
+            stamp = data()["sample"]()["stamp"]
+            if not stamp()["captured"] == self._time <= stamp()["delivered"]:
+                message = "Invalid capture time"
+                raise ValueError(message)
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class _PayloadRow:
+    """Encode the domain tag and carry only the latest map forward."""
+
+    _grid: c.Grid
+    _previous: _Cells
+
+    def __call__(self, data: _Payload) -> tuple[object, _Cells]:
+        if c.observation(data):
+            view = data()
+            occupancy = view["map"]
+            return {
+                "observation": {
+                    "time": view["time"],
+                    "pose": wire(view["pose"]),
+                    "map": _Image(self._grid, self._previous)(occupancy),
+                    "samples": wire(view["samples"]),
+                }
+            }, occupancy()["cells"]
+        payload: object = "finished"
+        if data != "finished":
+            tag = data()["sample"].kind() if c.capture(data) else data.kind()
+            payload = {tag: wire(data)}
+        return payload, self._previous
 
 
 class _Codec(Protocol):
@@ -308,12 +310,11 @@ class Evidence(_Codec):
         number(until)
         result = []
         for event in events:
-            if event.time > until:
+            if event()["time"] > until:
                 break
-            match event.data:
-                case c.Observation() as observation:
-                    _Delivery(event.time)(observation)
-                    result.append(observation)
+            if c.observation(observation := event()["data"]):
+                _Delivery(event()["time"])(observation)
+                result.append(observation)
         return tuple(result)
 
     @override
@@ -321,27 +322,12 @@ class Evidence(_Codec):
         """Emit one row per event, referencing only the previous map."""
         previous: _Cells = ()
         for event in events:
-            match event.data:
-                case c.Observation(time, location, occupancy, samples):
-                    payload: object = {
-                        "observation": {
-                            "time": time,
-                            "pose": asdict(location),
-                            "map": _Image(self._grid, previous)(occupancy),
-                            "samples": asdict(samples),
-                        },
-                    }
-                    previous = occupancy.cells
-                case data:
-                    payload = (
-                        "finished"
-                        if data == "finished"
-                        else {_Tag(data)(): asdict(data)}
-                    )
+            data = event()["data"]
+            payload, previous = _PayloadRow(self._grid, previous)(data)
             yield {
-                "time": event.time,
-                "sequence": event.sequence,
-                "version": event.version,
+                "time": event()["time"],
+                "sequence": event()["sequence"],
+                "version": event()["version"],
                 "data": payload,
             }
 
@@ -367,8 +353,7 @@ class _Stream:
                 for index, row in enumerate(rows):
                     event = _RowAt(self._grid, previous)(index, row)
                     yield event
-                    match event.data:
-                        case c.Observation():
-                            previous = event.data.map.cells
+                    if c.observation(view := event()["data"]):
+                        previous = view()["map"]()["cells"]
             case _:
                 raise ValueError(_ARRAY)

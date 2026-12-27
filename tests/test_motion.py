@@ -34,7 +34,7 @@ def robot() -> Robot:
 def test_constant_motion_matches_the_analytic_pose(
     velocity: Command, expected: tuple[float, float, float]
 ) -> None:
-    move = drive(robot(), (robot().pose, velocity), velocity, 1)
+    move = drive(robot(), (robot()()["pose"], velocity), velocity, 1)
     assert_that(
         astuple(move.at(1)),
         equal_to(pytest.approx(expected, abs=1e-12)),
@@ -54,7 +54,7 @@ def test_a_sweep_follows_the_arc_between_ticks() -> None:
 
 def test_both_axes_accelerate_from_rest_at_their_own_rates() -> None:
     _, _, velocity = drive(
-        robot(), (robot().pose, Command(0, 0)), Command(-5, 6), 0.25
+        robot(), (robot()()["pose"], Command(0, 0)), Command(-5, 6), 0.25
     )()
     assert_that(
         velocity,
@@ -64,7 +64,7 @@ def test_both_axes_accelerate_from_rest_at_their_own_rates() -> None:
 
 
 def test_saturation_holds_the_limit_for_the_rest_of_the_tick() -> None:
-    move = drive(robot(), (robot().pose, Command(1.5, -2)), Command(4, -7), 1)
+    move = drive(robot(), (robot()()["pose"], Command(1.5, -2)), Command(4, -7), 1)
     assert_that(
         move()[1:],
         equal_to((Command(1.875, -2.75), Command(2, -3))),
@@ -73,9 +73,9 @@ def test_saturation_holds_the_limit_for_the_rest_of_the_tick() -> None:
 
 
 def test_braking_to_rest_mid_tick_covers_the_stopping_distance() -> None:
-    move = drive(robot(), (robot().pose, Command(1.4, 0)), Command(0, 0), 1)
+    move = drive(robot(), (robot()()["pose"], Command(1.4, 0)), Command(0, 0), 1)
     assert_that(
-        (move.at(1).x, move()[2].linear),
+        (move.at(1)()["x"], move()[2]()["linear"]),
         equal_to(pytest.approx((0.1 + 1.4**2 / 4, 0), abs=1e-12)),
         "The braking distance or final velocity was not correct",
     )
@@ -83,7 +83,7 @@ def test_braking_to_rest_mid_tick_covers_the_stopping_distance() -> None:
 
 def test_a_reversal_brakes_before_accelerating_in_the_new_direction() -> None:
     command = Command(-1, 1)
-    stop = drive(robot(), (robot().pose, Command(1, -2)), command, 0.7)
+    stop = drive(robot(), (robot()()["pose"], Command(1, -2)), command, 0.7)
     reverse = drive(robot(), (stop.at(0.7), stop()[2]), command, 0.5)
     assert_that(
         (stop()[2], reverse()[2]),
@@ -95,7 +95,7 @@ def test_a_reversal_brakes_before_accelerating_in_the_new_direction() -> None:
 @pytest.mark.parametrize("command", [Command(nan, 1), Command(0, inf)])
 def test_nonfinite_commands_cannot_enter_the_world(command: Command) -> None:
     with pytest.raises(ValueError, match="command"):
-        drive(robot(), (robot().pose, Command(0, 0)), command, 0.5)
+        drive(robot(), (robot()()["pose"], Command(0, 0)), command, 0.5)
 
 
 def trial(command: Command) -> tuple[Pose, list[Pose]]:
@@ -109,8 +109,8 @@ def trial(command: Command) -> tuple[Pose, list[Pose]]:
             Instruction(2, Command(0, 0)),
         ),
     )
-    pose, velocity = robot().pose, Command(0, 0)
-    route = [target.pose]
+    pose, velocity = robot()()["pose"], Command(0, 0)
+    route = [target()["pose"]]
     for time in (0, 0.5, 1, 1.5, 2):
         move = drive(robot(), (pose, velocity), command, 0.5)
         pose, velocity = move.at(0.5), move()[2]
@@ -150,7 +150,7 @@ def test_decimal_braking_steps_dont_delay_a_reversal() -> None:
     for _ in range(11):
         velocity = drive(
             robot(),
-            (robot().pose, velocity),
+            (robot()()["pose"], velocity),
             Command(-1, 0),
             0.1,
         )()[2]
@@ -164,4 +164,4 @@ def test_decimal_braking_steps_dont_delay_a_reversal() -> None:
 @pytest.mark.parametrize("duration", [-0.1, 0, nan, inf])
 def test_invalid_duration_cannot_start_a_drive(duration: float) -> None:
     with pytest.raises(ValueError, match="step"):
-        drive(robot(), (robot().pose, Command(0, 0)), Command(1, 0), duration)
+        drive(robot(), (robot()()["pose"], Command(0, 0)), Command(1, 0), duration)

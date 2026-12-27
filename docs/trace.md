@@ -9,7 +9,7 @@ from robocell_lite.trace import observations, read
 
 trace = read("tests/fixtures/trace.json")
 for observation in observations(trace, until=0.5):
-    print(observation.time, observation.samples.frames)
+    print(observation()["time"], observation()["samples"]()["frames"])
 ```
 
 Only pass individual observations to a controller. The inclusive cutoff
@@ -35,7 +35,7 @@ def save(path, scenario, events, settings, simulator_sha, controller_sha):
 ```
 
 Choose a fresh output path. A successful write replaces an existing file.
-Compare `trace.events` to check deterministic simulation under the same inputs.
+Compare `trace()["events"]` to check deterministic simulation under the same inputs.
 
 ## Format
 

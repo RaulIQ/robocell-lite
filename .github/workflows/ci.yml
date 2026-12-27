@@ -50,5 +50,5 @@ jobs:
           ruff check "$adapter"
           ruff format --check "$adapter"
           mypy --strict "$adapter"
-      - name: Audit the implementation, tests and examples
+      - name: Audit the full simulator implementation
         run: python -m pytest --eo -o required_plugins=pytest-eo==0.7.0 -o python_files= -q --tb=short

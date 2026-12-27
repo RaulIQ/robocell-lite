@@ -52,7 +52,7 @@ class _Quantity:
             result: int | float = convert(value, int | float, strict=True)
         except ValueError as error:
             raise ValueError(message) from error
-        if abs(result) <= self._limit:
+        if result is value and abs(result) <= self._limit:
             return result
         raise ValueError(message)
 
@@ -278,15 +278,12 @@ _experiment = record(
     dropouts=many(record(c.Dropout, start=number, end=number)),
     bends=many(record(c.Bend, center=pose, width=number, probe=point)),
 )
+grid = record(
+    c.Grid, origin=point, width=integer, height=integer, resolution=number
+)
 _scene = record(
     c.Scene,
-    grid=record(
-        c.Grid,
-        origin=point,
-        width=integer,
-        height=integer,
-        resolution=number,
-    ),
+    grid=grid,
     walls=many(record(c.Wall, start=point, end=point)),
     robot=record(
         c.Robot,

@@ -25,11 +25,11 @@ class _World:
     _pose: type[Pose]
 
     def __call__(self, parent: Pose, local: Pose) -> Pose:
-        c, s = cos(parent.yaw), sin(parent.yaw)
+        c, s = cos(parent()["yaw"]), sin(parent()["yaw"])
         return self._pose(
-            parent.x + c * local.x - s * local.y,
-            parent.y + s * local.x + c * local.y,
-            parent.yaw + local.yaw,
+            parent()["x"] + c * local()["x"] - s * local()["y"],
+            parent()["y"] + s * local()["x"] + c * local()["y"],
+            parent()["yaw"] + local()["yaw"],
         )
 
 
@@ -41,9 +41,11 @@ class _Local:
     _pose: type[Pose]
 
     def __call__(self, parent: Pose, world: Pose) -> Pose:
-        c, s = cos(parent.yaw), sin(parent.yaw)
-        x, y = world.x - parent.x, world.y - parent.y
-        return self._pose(c * x + s * y, c * y - s * x, world.yaw - parent.yaw)
+        c, s = cos(parent()["yaw"]), sin(parent()["yaw"])
+        x, y = world()["x"] - parent()["x"], world()["y"] - parent()["y"]
+        return self._pose(
+            c * x + s * y, c * y - s * x, world()["yaw"] - parent()["yaw"]
+        )
 
 
 @final
@@ -71,7 +73,7 @@ class _Bounds:
     _message: str
 
     def __call__(self, grid: Grid, column: int, row: int) -> None:
-        if not (0 <= column < grid.width and 0 <= row < grid.height):
+        if not (0 <= column < grid()["width"] and 0 <= row < grid()["height"]):
             raise IndexError(self._message.format(column, row))
 
 
@@ -84,8 +86,12 @@ class _Cell:
     _check: _Bounds
 
     def __call__(self, grid: Grid, point: _Position) -> tuple[int, int]:
-        column = self._index(point.x, grid.origin.x, grid.resolution)
-        row = self._index(point.y, grid.origin.y, grid.resolution)
+        column = self._index(
+            point()["x"], grid()["origin"]()["x"], grid()["resolution"]
+        )
+        row = self._index(
+            point()["y"], grid()["origin"]()["y"], grid()["resolution"]
+        )
         self._check(grid, column, row)
         return column, row
 
@@ -100,8 +106,8 @@ class _Midpoint:
     def __call__(self, grid: Grid, column: int, row: int) -> Point:
         self._check(grid, column, row)
         return Point(
-            grid.origin.x + (column + 0.5) * grid.resolution,
-            grid.origin.y + (row + 0.5) * grid.resolution,
+            grid()["origin"]()["x"] + (column + 0.5) * grid()["resolution"],
+            grid()["origin"]()["y"] + (row + 0.5) * grid()["resolution"],
         )
 
 
@@ -113,8 +119,14 @@ class _Distance:
     _norm: Callable[[float, float], float]
 
     def __call__(self, point: _Position, wall: Wall) -> float:
-        x, y = point.x - wall.start.x, point.y - wall.start.y
-        dx, dy = wall.end.x - wall.start.x, wall.end.y - wall.start.y
+        x, y = (
+            point()["x"] - wall()["start"]()["x"],
+            point()["y"] - wall()["start"]()["y"],
+        )
+        dx, dy = (
+            wall()["end"]()["x"] - wall()["start"]()["x"],
+            wall()["end"]()["y"] - wall()["start"]()["y"],
+        )
         length = dx * dx + dy * dy
         if not length:
             return self._norm(x, y)
@@ -130,7 +142,7 @@ class _Offset:
     _ulps: int
 
     def __call__(self, point: Point, origin: _Position) -> _Endpoint:
-        x, y = point.x - origin.x, point.y - origin.y
+        x, y = point()["x"] - origin()["x"], point()["y"] - origin()["y"]
         return x, y, self._ulps * ulp(max(abs(x), abs(y)))
 
 
@@ -148,8 +160,8 @@ class _SegmentFrame:
         origin: _Position,
         errors: _Pair,
     ) -> _Segment:
-        start = self._offset(wall.start, origin)
-        end = self._offset(wall.end, origin)
+        start = self._offset(wall()["start"], origin)
+        end = self._offset(wall()["end"], origin)
         x, y, _ = start
         u, v, _ = end
         left, right = x * v, y * u
@@ -221,7 +233,7 @@ class _Scene:
         walls: tuple[Wall, ...],
         maximum: float,
     ) -> _Scan:
-        errors = 2 * ulp(origin.x), 2 * ulp(origin.y)
+        errors = 2 * ulp(origin()["x"]), 2 * ulp(origin()["y"])
         segments = tuple(self._segment(wall, origin, errors) for wall in walls)
         return segments, errors, maximum + 8 * ulp(maximum)
 

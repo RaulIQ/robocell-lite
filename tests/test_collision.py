@@ -49,11 +49,11 @@ def test_a_fast_robot_stops_before_the_first_thin_wall() -> None:
         0.2,
     )()
     assert_that(
-        (elapsed, contacts, world.velocity),
+        (elapsed, contacts, world()["velocity"]),
         equal_to(
             (
                 pytest.approx(1.45 / 21, abs=1e-8),
-                (Contact("wall", 1, world.robot, repeated=False),),
+                (Contact("wall", 1, world()["robot"], _repeated=False),),
                 Command(0, 0),
             )
         ),
@@ -68,7 +68,7 @@ def test_last_pose_is_clear_and_close_to_impact() -> None:
         0.2,
     )()
     assert_that(
-        world.robot.x,
+        world()["robot"]()["x"],
         all_of(greater_than(1.45 - 1e-8), less_than(1.45)),
         "The robot did not stop just short of the wall",
     )
@@ -78,10 +78,10 @@ def test_a_blocked_robot_can_reverse_away() -> None:
     room = scene(wall(1.7))
     target = path(3, 0, 0)
     initial, _, previous = sweep(room, (path(0, 0, 21), target), 0.2)()
-    reverse = path(initial.robot.x, 0, -0.5)
+    reverse = path(initial()["robot"]()["x"], 0, -0.5)
     world, _, _ = sweep(room, (reverse, target), 0.2, previous)()
     assert_that(
-        world.robot,
+        world()["robot"],
         equal_to(reverse.at(0.2)),
         "The robot could not back away from the wall",
     )
@@ -93,12 +93,12 @@ def test_pushing_against_the_same_wall_does_not_count_as_a_new_impact() -> None:
     initial, _, previous = sweep(room, (path(0, 0, 21), target), 0.2)()
     _, _, contacts = sweep(
         room,
-        (path(initial.robot.x, 0, 1), target),
+        (path(initial()["robot"]()["x"], 0, 1), target),
         0.2,
         previous,
     )()
     assert_that(
-        contacts[0].repeated,
+        contacts[0]()["repeated"],
         is_(True),
         "Continued contact was not marked as repeated",
     )
@@ -151,7 +151,7 @@ def test_a_grazing_corner_counts_as_contact() -> None:
 def test_arc_impact_matches_a_fine_reference_despite_clear_endpoints() -> None:
     robot = path(0, 0, pi, pi)
     times = (i / 100000 for i in range(100001))
-    expected = next(time for time in times if robot.at(time).x >= 0.72)
+    expected = next(time for time in times if robot.at(time)()["x"] >= 0.72)
     _, elapsed, _ = sweep(scene(wall(0.97)), (robot, path(3, 0, 0)), 1)()
     assert_that(
         elapsed,
@@ -164,7 +164,7 @@ def test_a_clear_arc_keeps_the_exact_motion_model() -> None:
     robot = path(0, 0, pi, pi)
     world, _, _ = sweep(scene(wall(1.26)), (robot, path(3, 0, 0)), 1)()
     assert_that(
-        world.robot,
+        world()["robot"],
         equal_to(robot.at(1)),
         "The clear arc did not preserve the motion model",
     )
@@ -176,11 +176,11 @@ def test_a_moving_target_advances_even_when_it_hits_the_robot() -> None:
         scene(wall(2), radius=0.15), (path(0, 0, 2), target), 1
     )()
     assert_that(
-        (elapsed, contacts, world.target),
+        (elapsed, contacts, world()["target"]),
         equal_to(
             (
                 pytest.approx(2.6 / 5, abs=1e-8),
-                (Contact("target", 0, world.robot, repeated=False),),
+                (Contact("target", 0, world()["robot"], _repeated=False),),
                 target.at(1),
             )
         ),
@@ -194,7 +194,7 @@ def test_a_curving_target_cannot_sweep_through_a_stationary_robot() -> None:
     _, elapsed, _ = sweep(scene(radius=0.05), (robot, target), 1)()
     pose = target.at(elapsed)
     assert_that(
-        hypot(pose.x - 1, pose.y - 1),
+        hypot(pose()["x"] - 1, pose()["y"] - 1),
         equal_to(pytest.approx(0.3, abs=1e-8)),
         "The turning target did not touch the robot at the combined radius",
     )
@@ -217,7 +217,7 @@ def test_simultaneous_contacts_follow_wall_order() -> None:
     )()
     assert_that(
         contacts,
-        equal_to((Contact("wall", 0, world.robot, repeated=False),)),
+        equal_to((Contact("wall", 0, world()["robot"], _repeated=False),)),
         "The first wall did not win the tie",
     )
 
@@ -229,7 +229,7 @@ def test_a_moving_target_tie_does_not_change_wall_priority() -> None:
         1,
     )()
     assert_that(
-        contacts[0].body,
+        contacts[0]()["body"],
         equal_to("wall"),
         "The wall did not take priority over the faster target",
     )
@@ -247,7 +247,7 @@ def test_a_target_returning_after_it_passes_causes_a_new_collision() -> None:
     _, _, previous = sweep(room, (robot, path(3, 0, -6)), 1)()
     _, _, contacts = sweep(room, (robot, path(-3, 0, 6)), 1, previous)()
     assert_that(
-        contacts[0].repeated,
+        contacts[0]()["repeated"],
         is_(False),
         "The return crossing was not counted as a new collision",
     )

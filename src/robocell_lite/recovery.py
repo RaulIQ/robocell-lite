@@ -64,20 +64,20 @@ class _View(_Display):
             self._swap.clear()
 
     def __call__(self, observation: c.Observation) -> Reading:
-        pose = observation.pose
+        pose = observation()["pose"]
         image: Frame = ()
-        for frame in observation.samples.frames:
-            time = frame.stamp.captured
+        for frame in observation()["samples"]()["frames"]:
+            time = frame()["stamp"]()["captured"]
             image = time, ()
-            for detection in frame.detections:
+            for detection in frame()["detections"]:
                 changed = self._swap.is_set() and time >= _TURN
-                code = 1 if changed else int(detection.id)
-                point = detection.position
-                image = time, (code, point.x, point.y)
+                code = 1 if changed else int(detection()["id"])
+                point = detection()["position"]
+                image = time, (code, point()["x"], point()["y"])
         return (
-            observation.time,
-            (pose.x, pose.y, pose.yaw),
-            observation.map.cells,
+            observation()["time"],
+            (pose()["x"], pose()["y"], pose()["yaw"]),
+            observation()["map"]()["cells"],
             image,
         )
 

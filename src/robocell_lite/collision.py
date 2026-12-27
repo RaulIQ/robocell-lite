@@ -64,9 +64,9 @@ class _Separation:
     def __call__(self, time: float) -> float:
         a, b = self._robot.at(time), self._target.at(time)
         return (
-            hypot(a.x - b.x, a.y - b.y)
-            - self._scene.robot.radius
-            - self._scene.target.radius
+            hypot(a()["x"] - b()["x"], a()["y"] - b()["y"])
+            - self._scene()["robot"]()["radius"]
+            - self._scene()["target"]()["radius"]
         )
 
 
@@ -169,17 +169,26 @@ class _Impacts:
 
     def __iter__(self) -> Iterator[_Hit]:
         twist, motion = self._robot()[1], self._target()[1]
-        other = abs(motion.linear) if self._scene.target.radius > 0 else 0
-        speed = abs(twist.linear) + other
-        acceleration = abs(twist.linear * twist.angular)
+        other = (
+            abs(motion()["linear"])
+            if self._scene()["target"]()["radius"] > 0
+            else 0
+        )
+        speed = abs(twist()["linear"]) + other
+        acceleration = abs(twist()["linear"] * twist()["angular"])
         first = _First(self._step, speed)
-        for index, wall in enumerate(self._scene.walls):
-            gap = _Gap(self._robot, wall, self._scene.robot.radius)
-            yield (*first(gap, acceleration), "wall", index, abs(twist.linear))
-        if self._scene.target.radius > 0:
+        for index, wall in enumerate(self._scene()["walls"]):
+            gap = _Gap(self._robot, wall, self._scene()["robot"]()["radius"])
+            yield (
+                *first(gap, acceleration),
+                "wall",
+                index,
+                abs(twist()["linear"]),
+            )
+        if self._scene()["target"]()["radius"] > 0:
             discs = _Separation(self._robot, self._target, self._scene)
             yield (
-                *first(discs, acceleration + other * abs(motion.angular)),
+                *first(discs, acceleration + other * abs(motion()["angular"])),
                 "target",
                 0,
                 speed,
@@ -230,7 +239,7 @@ class _Stop:
         elapsed, last, body, partner, speed = hit
         pose = self._robot.at(last)
         repeated = last * speed <= _PRECISION and any(
-            c.body == body and c.index == partner for c in previous
+            c()["body"] == body and c()["index"] == partner for c in previous
         )
         contact = Contact(body, partner, pose, repeated)
         return Result(World(pose, endpoint, self._rest), elapsed, (contact,))
