@@ -10,7 +10,7 @@ from itertools import product
 from pathlib import Path
 from time import perf_counter, process_time
 
-from . import metrics, records, scenario, trace
+from . import benchmark, metrics, records, scenario, trace
 from .simulation import Advance, Simulation, Wait, run_trial
 
 
@@ -51,10 +51,12 @@ def _trial():
             inputs = replace(
                 inputs, run=replace(inputs.run, seed=records.integer(seed))
             )
+        seed = inputs.run.seed
         scenario.dump("scenario.yaml", inputs)
+        benchmark.clearance(inputs)
         policy = _policy(label)
     except (OSError, ValueError) as error:
-        print(json.dumps({"verdict": "invalid", "error": str(error)}))
+        print(json.dumps({"seed": seed, "verdict": "invalid", "error": str(error)}))
         return
     simulation = Simulation(inputs)
     wall, cpu = perf_counter(), process_time()
