@@ -41,7 +41,10 @@ Keep these files together.
 A completed trial can be `pass`, `fail`, `invalid` or `unscored`. The process
 returns success for a completed batch even if a controller fails the benchmark.
 The `contacts` column counts contact events, including continuations.
-A malformed input yields `invalid` with an error message. A process failure
+Malformed input, an overlapping spawn or a scripted target crossing a wall
+yields `invalid` with an error message. The batch saves the resolved scenario
+before checking [clearance](benchmarks.md). It records no controller contacts
+for a rejected fixture. A process failure
 or five-minute timeout yields `error`. Both retain the row and manifest,
 allow later trials to run and cause a nonzero exit. These incomplete trials
 lack replay evidence. Correct the input or environment and run a new batch.

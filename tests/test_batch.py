@@ -183,3 +183,30 @@ def test_invalid_benchmark_evidence_is_preserved_when_the_run_completes(tmp_path
         rows(output / "summary.csv")[0]["verdict"],
         (output / "0001" / "trace.json").is_file(),
     ) == ("invalid", True), "An invalid benchmark was discarded"
+
+
+@pytest.mark.parametrize("x,reason", [(0, "robot spawn"), (2.005, "target path")])
+def test_bad_geometry_cannot_be_charged_to_a_controller(tmp_path, x, reason):
+    original = scenario.load(corner())
+    wall = c.Wall(c.Point(x, -1), c.Point(x, 2))
+    broken = replace(original, scene=replace(original.scene, walls=(wall,)))
+    path = tmp_path / "broken.yaml"
+    scenario.dump(path, broken)
+    output = tmp_path / "runs"
+    result = invoke("run", output, path, corner(), success=False)
+    bad, good = rows(output / "summary.csv")
+    folder = output / bad["trial"]
+    manifest = json.loads((folder / "manifest.json").read_text())
+    assert (
+        result.returncode,
+        bad["verdict"],
+        bad["contacts"],
+        reason in bad["error"],
+        manifest["error"] == bad["error"],
+        manifest["seed"],
+        scenario.load(folder / "scenario.yaml"),
+        (folder / "trace.json").exists(),
+        good["verdict"],
+    ) == (1, "invalid", "", True, True, broken.run.seed, broken, False, "unscored"), (
+        "A broken fixture was scored, discarded or blocked the next trial"
+    )
