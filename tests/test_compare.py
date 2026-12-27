@@ -1,0 +1,205 @@
+"""Paired validation uses synthetic evidence only."""
+
+import json
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from robocell_lite import compare, trace
+from robocell_lite import contracts as c
+
+
+def samples():
+    return Path(__file__).parent / "fixtures" / "validation" / "pairs.json"
+
+
+def bundle(folder):
+    data = json.loads(samples().read_text())
+    for name in ("lite", "full"):
+        path = samples().parent / f"{name}.json"
+        (folder / path.name).write_bytes(path.read_bytes())
+    return data
+
+
+def run(folder, data):
+    path = folder / "pairs.json"
+    path.write_text(json.dumps(data))
+    return compare.report(path)
+
+
+def test_synthetic_collision_and_costs_are_explicit():
+    result = compare.report(samples())
+    (row,) = result["trials"]
+    assert (
+        result["synthetic"],
+        row["missed_contacts"],
+        row["lite"]["verdict"],
+        row["robocell"]["verdict"],
+        row["lite"]["cpu_s_per_min"],
+        row["robocell"]["peak_bytes_per_min"],
+    ) == (True, 1, "pass", "fail", 4, 120000000), (
+        "Synthetic disagreement or measurement units were lost"
+    )
+
+
+@pytest.mark.parametrize(
+    "field", ["revision", "policy", "seed", "observations", "command", "empty"]
+)
+def test_failed_preflight_cannot_authorize_a_pair(tmp_path, field):
+    data = bundle(tmp_path)
+    full = trace.read(tmp_path / "full.json")
+    events = list(full.events)
+    if field == "revision":
+        full = replace(full, revisions=replace(full.revisions, controller="other"))
+    if field == "policy":
+        full = replace(full, controller={"name": "other"})
+    if field == "seed":
+        full = replace(
+            full,
+            scenario=replace(full.scenario, run=replace(full.scenario.run, seed=143)),
+        )
+    if field == "observations":
+        events[1] = replace(
+            events[1], data=replace(events[1].data, pose=c.Pose(0, 0, 0))
+        )
+    if field == "command":
+        events[2] = replace(events[2], data=c.Command(0, 1))
+    if field == "empty":
+        events = []
+    trace.write(tmp_path / "full.json", replace(full, events=tuple(events)))
+    assert "error" in run(tmp_path, data)["trials"][0], (
+        "A mismatched controller or observation passed preflight"
+    )
+
+
+def test_invalid_pairs_are_retained_without_changing_sample_size(tmp_path):
+    data = bundle(tmp_path)
+    data["trials"].append(
+        {"case": "broken", "lite": "lite.json", "robocell": "absent.json"}
+    )
+    result = run(tmp_path, data)
+    assert (result["trials"][1]["robocell"]["path"], result["summary"][0]["n"]) == (
+        "absent.json",
+        1,
+    ), "Incomplete evidence entered the aggregate"
+
+
+def test_a_different_host_cannot_supply_comparable_costs(tmp_path):
+    data = bundle(tmp_path)
+    data["trials"][0]["resources"]["lite"]["host"] = "other"
+    assert "error" in run(tmp_path, data)["trials"][0], "The benchmark mixed hosts"
+
+
+def test_closed_loop_observations_can_diverge_after_preflight(tmp_path):
+    data = bundle(tmp_path)
+    full = trace.read(tmp_path / "full.json")
+    events = list(full.events)
+    obs = events[1].data
+    events[1] = replace(
+        events[1], data=replace(obs, map=replace(obs.map, cells=(-1,) * 6))
+    )
+    events[-2] = replace(events[-2], data=replace(events[-2].data, samples=c.Samples()))
+    trace.write(tmp_path / "changed.json", replace(full, events=tuple(events)))
+    data["trials"][0]["robocell"] = "changed.json"
+    row = run(tmp_path, data)["trials"][0]
+    assert (row["visibility_disagreement"], row["map_gap"]) == (0.25, 0.5), (
+        "Diverging observations were ignored"
+    )
+
+
+def test_reversed_controller_order_is_flagged(tmp_path):
+    data = bundle(tmp_path)
+    for name in ("lite", "full"):
+        old = trace.read(tmp_path / f"{name}.json")
+        trace.write(
+            tmp_path / f"other-{name}.json",
+            replace(
+                old,
+                controller={"name": "alternative"},
+                revisions=replace(
+                    old.revisions,
+                    simulator="synthetic-" + ("full" if name == "lite" else "lite"),
+                ),
+            ),
+        )
+    other = {"lite": "other-full.json", "robocell": "other-lite.json"}
+    data["checks"].append(other)
+    data["trials"].append({"case": "synthetic-bend", **other})
+    assert run(tmp_path, data)["rankings"][0]["changed"], (
+        "A ranking reversal went unreported"
+    )
+
+
+def test_one_failed_check_blocks_even_a_second_successful_check(tmp_path):
+    data = bundle(tmp_path)
+    data["checks"].append({"lite": "lite.json", "robocell": "absent.json"})
+    assert not run(tmp_path, data)["summary"], (
+        "A failed command check allowed a comparison"
+    )
+
+
+def test_repeated_trials_report_sample_variability(tmp_path):
+    data = bundle(tmp_path)
+    for name in ("lite", "full"):
+        old = trace.read(tmp_path / f"{name}.json")
+        scenario = replace(old.scenario, run=replace(old.scenario.run, seed=513))
+        trace.write(tmp_path / f"again-{name}.json", replace(old, scenario=scenario))
+    data["trials"].append(
+        {
+            "case": "synthetic-bend",
+            "lite": "again-lite.json",
+            "robocell": "again-full.json",
+        }
+    )
+    summary = run(tmp_path, data)["summary"][0]
+    assert (summary["seeds"], summary["robot_rmse_m"]["sd"]) == ([284, 513], 0), (
+        "Repeated pairs were lost"
+    )
+
+
+def test_matching_paths_cannot_hide_a_changed_scenario(tmp_path):
+    data = bundle(tmp_path)
+    for name in ("lite", "full"):
+        old = trace.read(tmp_path / f"{name}.json")
+        scenario = replace(
+            old.scenario, camera=replace(old.scenario.camera, mount=c.Pose(1, 1, 1))
+        )
+        trace.write(tmp_path / f"again-{name}.json", replace(old, scenario=scenario))
+    data["trials"].append(
+        {
+            "case": "synthetic-bend",
+            "lite": "again-lite.json",
+            "robocell": "again-full.json",
+        }
+    )
+    assert "error" in run(tmp_path, data)["trials"][1], (
+        "Different geometry entered a single summary"
+    )
+
+
+def test_synthetic_measurements_cannot_be_relabelled_as_live(tmp_path):
+    data = bundle(tmp_path)
+    data["synthetic"] = False
+    assert "error" in run(tmp_path, data)["trials"][0], "A fixture became live evidence"
+
+
+def test_cost_comparison_keeps_raw_peak_and_paired_ratios():
+    result = compare.report(samples())
+    (row,) = result["trials"]
+    assert (
+        row["lite"]["peak_bytes"],
+        row["cpu_s_ratio"],
+        result["summary"][0]["wall_s_ratio"]["mean"],
+    ) == pytest.approx((1000000, 5, 3.5)), (
+        "Whole-tree resource comparison lost the raw peak or the paired ratio"
+    )
+
+
+def test_repeated_seed_cannot_inflate_sample_size(tmp_path):
+    data = bundle(tmp_path)
+    data["trials"] *= 2
+    result = run(tmp_path, data)
+    assert ("error" in result["trials"][1], result["summary"][0]["n"]) == (True, 1), (
+        "Duplicate pairs inflated the sample count"
+    )

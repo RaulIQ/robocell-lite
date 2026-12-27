@@ -1,0 +1,13 @@
+{
+  "synthetic": true,
+  "checks": [{"lite": "lite.json", "robocell": "full.json"}],
+  "trials": [{
+    "case": "synthetic-bend",
+    "lite": "lite.json",
+    "robocell": "full.json",
+    "resources": {
+      "lite": {"host": "synthetic", "scope": "tree", "cpu_s": 0.1, "wall_s": 0.2, "peak_bytes": 1000000},
+      "robocell": {"host": "synthetic", "scope": "tree", "cpu_s": 0.5, "wall_s": 0.7, "peak_bytes": 3000000}
+    }
+  }]
+}
