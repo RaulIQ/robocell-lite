@@ -2,18 +2,27 @@
 
 import csv
 import json
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, fields
 from fractions import Fraction
 from itertools import pairwise
 from math import hypot, isclose, ulp
 from pathlib import Path
 from statistics import fmean
-from typing import final
+from typing import final, override
 
-from . import clock
-from . import contracts as c
-from .geometry import cell, local
-from .trace import Trace
+from robocell_lite import clock
+from robocell_lite import contracts as c
+from robocell_lite.geometry import cell, local
+from robocell_lite.trace import Trace
+
+_Position = c.Point | c.Pose
+_Gate = tuple[float | None, float | None, float | None]
+_Views = Sequence[c.Observation]
+_Worlds = Mapping[float, c.World]
+_PATH = 2
+_DISTANCE = 0.2
+_FOLLOW_DEADLINE = 16
 
 
 @final
@@ -59,25 +68,51 @@ class Report:
     verdict: str
 
 
-def _losses(observations, marker):
-    last = lost = newest = -1
-    for index, observation in enumerate(observations):
-        for frame in observation.samples.frames:
-            if frame.stamp.captured <= newest:
-                continue
-            newest = frame.stamp.captured
-            if any(d.id == marker for d in frame.detections):
-                if lost >= 0:
-                    yield last, lost, index
-                    lost = -1
-                last = newest
-            elif last >= 0 and lost < 0:
+@final
+@dataclass(frozen=True, slots=True)
+class _Frames(Iterable[tuple[int, c.Frame]]):
+    """Only newer camera captures can change visibility."""
+
+    _views: _Views
+
+    @override
+    def __iter__(self) -> Iterator[tuple[int, c.Frame]]:
+        newest = -1.0
+        frames = (
+            (index, frame)
+            for index, view in enumerate(self._views)
+            for frame in view.samples.frames
+        )
+        for index, frame in frames:
+            if frame.stamp.captured > newest:
+                newest = frame.stamp.captured
+                yield index, frame
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class _Losses(Iterable[tuple[float, int, int]]):
+    """Last capture and half-open delivery bounds for each loss."""
+
+    _views: _Views
+    _marker: str
+
+    @override
+    def __iter__(self) -> Iterator[tuple[float, int, int]]:
+        last, lost = -1.0, -1
+        for index, frame in _Frames(self._views):
+            seen = any(d.id == self._marker for d in frame.detections)
+            if seen and lost >= 0:
+                yield last, lost, index
+                lost = -1
+            elif not seen and last >= 0 and lost < 0:
                 lost = index
-    if lost >= 0:
-        yield last, lost, len(observations)
+            last = frame.stamp.captured if seen else last
+        if lost >= 0:
+            yield last, lost, len(self._views)
 
 
-def _crosses(bend, start, end):
+def _crosses(bend: c.Bend, start: _Position, end: _Position) -> bool:
     a = local(bend.center, c.Pose(start.x, start.y, 0))
     b = local(bend.center, c.Pose(end.x, end.y, 0))
     tolerance = 8 * ulp(max(abs(bend.center.x), abs(bend.center.y), bend.width))
@@ -87,10 +122,13 @@ def _crosses(bend, start, end):
     return abs(lateral) <= bend.width / 2
 
 
-def _gate(bend, observations, worlds):
+def _gate(bend: c.Bend, observations: _Views, worlds: _Worlds) -> _Gate:
     column, row = cell(observations[0].map.grid, bend.probe)
     index = row * observations[0].map.grid.width + column
-    discovered = next((o.time for o in observations if o.map.cells[index] != -1), None)
+    discovered = next(
+        (o.time for o in observations if o.map.cells[index] != -1),
+        None,
+    )
     target = next(
         (
             t
@@ -110,43 +148,54 @@ def _gate(bend, observations, worlds):
     return discovered, target, robot
 
 
-def _distance(a, b):
+def _distance(a: _Position, b: _Position) -> float:
     return hypot(a.x - b.x, a.y - b.y)
 
 
-def _episode(last, segment, fresh, follow, diagnostics, contacts, gates, worlds):
+def _episode(
+    last: float,
+    segment: _Views,
+    fresh: float | None,
+    follow: float | None,
+    diagnostics: Mapping[float, c.Diagnostics],
+    contacts: Sequence[float],
+    gates: Mapping[c.Bend, _Gate],
+    worlds: _Worlds,
+) -> Episode:
     initial = segment[0]
     mapped = 1 - initial.map.cells.count(-1) / len(initial.map.cells)
     predictive = observation = hold = 0.0
-    extensions = {}
-    forecasts = {}
+    extensions: dict[c.Bend, float] = {}
+    forecasts: dict[float, c.Point] = {}
     errors, clamped = [], []
     for before, after in pairwise(segment):
         time = before.time
         distance = _distance(worlds[time].robot, worlds[after.time].robot)
         decision = diagnostics.get(time)
-        prediction = (
-            decision.predictions[0] if decision and decision.predictions else None
-        )
-        if prediction:
+        predicted = False
+        if decision and decision.predictions:
+            prediction = decision.predictions[0]
             forecasts = {
-                f.time: f.position for f in prediction.forecasts if f.time >= time
+                item.time: item.position
+                for item in prediction.forecasts
+                if item.time >= time
             }
             if prediction.validated:
                 for gate in gates:
                     if gate not in extensions and any(
-                        _crosses(gate, a, b) for a, b in pairwise(prediction.path)
+                        _crosses(gate, start, end)
+                        for start, end in pairwise(prediction.path)
                     ):
                         extensions[gate] = time
             if prediction.exhausted and not distance:
                 hold += after.time - time
-        if (
-            prediction
-            and prediction.validated
-            and not prediction.exhausted
-            and decision.mode == "Predict"
-            and len(prediction.path) >= 2
-        ):
+            predicted = (
+                prediction.validated
+                and not prediction.exhausted
+                and decision.mode == "Predict"
+                and len(prediction.path) >= _PATH
+            )
+        if predicted:
             predictive += distance
         else:
             observation += distance
@@ -187,31 +236,37 @@ def _episode(last, segment, fresh, follow, diagnostics, contacts, gates, worlds)
     )
 
 
-def _verdict(episodes, contacts):
+def _verdict(episodes: Sequence[Episode], contacts: Sequence[float]) -> str:
     if not episodes:
         return "invalid"
     loss = episodes[0]
     gate = loss.bends[0]
-    if gate.target is None or (
-        gate.discovered is not None and gate.discovered <= loss.lost
+    verdict = "invalid"
+    if gate.target is not None and (
+        gate.discovered is None or gate.discovered > loss.lost
     ):
-        return "invalid"
-    if (
-        not contacts
-        and gate.extended is not None
-        and (loss.predictive >= 0.2 or isclose(loss.predictive, 0.2, rel_tol=1e-12))
-        and loss.follow is not None
-        and Fraction(str(loss.follow)) - Fraction(str(loss.last)) <= 16
-    ):
-        return "pass"
-    return "fail"
+        distance = loss.predictive >= _DISTANCE or isclose(
+            loss.predictive, _DISTANCE, rel_tol=1e-12
+        )
+        passed = (
+            not contacts
+            and gate.extended is not None
+            and distance
+            and loss.follow is not None
+            and Fraction(str(loss.follow)) - Fraction(str(loss.last))
+            <= _FOLLOW_DEADLINE
+        )
+        verdict = "pass" if passed else "fail"
+    return verdict
 
 
 def score(trace: Trace) -> Report:
     """Evaluate a complete recording using the configured target ID."""
     marker = trace.scenario.scene.target.marker.id
-    observations, contacts = [], []
-    worlds, diagnostics = {}, {}
+    observations: list[c.Observation] = []
+    contacts: list[float] = []
+    worlds: dict[float, c.World] = {}
+    diagnostics: dict[float, c.Diagnostics] = {}
     for event in trace.events:
         match event.data:
             case c.Observation() as observation:
@@ -232,8 +287,8 @@ def score(trace: Trace) -> Report:
         return Report((), len(contacts), "invalid")
     try:
         ticks = clock.reset(trace.scenario.run, trace.scenario.camera).ticks
-        for observation, time, tick in zip(observations, worlds, ticks, strict=True):
-            if not observation.time == time == tick.time:
+        for view, time, tick in zip(observations, worlds, ticks, strict=True):
+            if not view.time == time == tick.time:
                 return Report((), len(contacts), "invalid")
         gates = {
             bend: _gate(bend, observations, worlds)
@@ -241,16 +296,19 @@ def score(trace: Trace) -> Report:
         }
     except (ValueError, IndexError):
         return Report((), len(contacts), "invalid")
-    losses = list(_losses(observations, marker))
-    episodes = []
+    losses = list(_Losses(observations, marker))
+    episodes: list[Episode] = []
     for index, (last, start, end) in enumerate(losses):
-        stop = losses[index + 1][1] if index + 1 < len(losses) else len(observations)
-        fresh = observations[end].time if end < len(observations) else None
+        following = index + 1
+        size = len(observations)
+        stop = losses[following][1] if following < len(losses) else size
+        fresh = observations[end].time if end < size else None
         follow = next(
             (
-                o.time
-                for o in observations[end:stop]
-                if o.time in diagnostics and diagnostics[o.time].mode == "Follow"
+                reading.time
+                for reading in observations[end:stop]
+                if reading.time in diagnostics
+                and diagnostics[reading.time].mode == "Follow"
             ),
             None,
         )
@@ -273,7 +331,10 @@ def score(trace: Trace) -> Report:
 def write(path: str | Path, report: Report) -> None:
     """Save episode evidence with a JSON array of gates in scenario order."""
     with Path(path).open("w", newline="", encoding="utf-8") as stream:
-        writer = csv.DictWriter(stream, fieldnames=[f.name for f in fields(Episode)])
+        writer = csv.DictWriter(
+            stream,
+            fieldnames=[f.name for f in fields(Episode)],
+        )
         writer.writeheader()
         for episode in report.episodes:
             row = asdict(episode)
