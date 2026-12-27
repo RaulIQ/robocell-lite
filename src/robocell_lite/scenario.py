@@ -1,146 +1,248 @@
 """Version 1 YAML inputs and effective settings for reproducible trials."""
 
-from dataclasses import asdict
+from collections.abc import Callable, Hashable
+from dataclasses import asdict, dataclass
 from fractions import Fraction
 from math import tau
 from pathlib import Path
+from typing import Protocol, final, override
 
 import yaml
 
-from . import clock, geometry, records
-from .contracts import Scenario
+from robocell_lite import clock, geometry, records
+from robocell_lite.contracts import Bend, Grid, Instruction, Run, Scenario
+
+_TAGS = frozenset(
+    f"tag:yaml.org,2002:{name}"
+    for name in ("seq", "str", "int", "float", "bool", "null", "map")
+)
 
 
-def _mapping(loader, node):
-    result = {}
-    for key, value in loader.construct_pairs(node):
-        match key:
-            case str() if key not in result:
-                result[key] = value
-            case _:
-                raise ValueError(
-                    f"Invalid or duplicate key {key!r} at line {node.start_mark.line + 1}"
-                )
-    return result
+@final
+class _Document(yaml.SafeLoader):
+    """Restrict the YAML constructors without changing other safe loads."""
 
+    @override
+    def construct_object(self, node: yaml.Node, deep: bool = False) -> object:
+        if node.tag not in _TAGS:
+            self.construct_undefined(node)
+        return super().construct_object(node, deep=deep)
 
-def _defaults(data):
-    match data:
-        case {"run": dict() as run}:
-            experiment = run.setdefault("experiment", {})
-            match experiment:
-                case dict():
-                    experiment.setdefault("bends", [])
-                    experiment.setdefault("dropouts", [])
-    match data:
-        case {"scene": {"target": dict() as target}}:
-            target.setdefault("radius", 0)
-    for sensor in ("detection", "depth"):
-        match data:
-            case {"camera": dict() as camera} if sensor in camera:
-                match camera[sensor]:
-                    case dict() as schedule:
-                        schedule.setdefault("latency", 0)
-
-
-def _positive(path, value):
-    if value <= 0:
-        raise ValueError(f"{path} must be positive")
-
-
-def _validate(scenario: Scenario) -> None:
-    run, scene, camera = scenario.run, scenario.scene, scenario.camera
-    try:
-        clock.reset(run, camera)
-    except ValueError as error:
-        if str(error).startswith("run."):
-            raise
-        raise ValueError(f"camera.{error}") from error
-    for field, value in (
-        ("width", scene.grid.width),
-        ("height", scene.grid.height),
-        ("resolution", scene.grid.resolution),
-    ):
-        _positive(f"scene.grid.{field}", value)
-    for index, wall in enumerate(scene.walls):
-        if wall.start == wall.end:
-            raise ValueError(f"scene.walls[{index}] must have distinct endpoints")
-    _positive("scene.robot.radius", scene.robot.radius)
-    for axis, limits in (
-        ("linear", scene.robot.linear),
-        ("angular", scene.robot.angular),
-    ):
-        for field, value in asdict(limits).items():
-            _positive(f"scene.robot.{axis}.{field}", value)
-    target = scene.target
-    if target.radius < 0:
-        raise ValueError("scene.target.radius must be nonnegative")
-    if not target.marker.id.strip():
-        raise ValueError("scene.target.marker.id cannot be blank")
-    step = Fraction(str(run.step))
-    previous = -1
-    for index, instruction in enumerate(target.script):
-        time = instruction.time
-        if not previous < time < run.duration or time < 0 or Fraction(str(time)) % step:
-            raise ValueError(
-                f"scene.target.script[{index}].time must increase on ticks before run.duration"
-            )
-        previous = time
-    for path, fov in (
-        ("scene.target.marker", target.marker.fov),
-        ("camera.optics", camera.optics.fov),
-    ):
-        if not 0 < fov <= tau:
-            raise ValueError(f"{path}.fov must be in (0, 2π] radians")
-    _positive("camera.optics.rays", camera.optics.rays)
-    if not 0 <= camera.optics.minimum < camera.optics.maximum:
-        raise ValueError(
-            "camera.optics.minimum must be nonnegative and below camera.optics.maximum"
+    @override
+    def construct_mapping(
+        self,
+        node: yaml.MappingNode,
+        deep: bool = False,
+    ) -> dict[Hashable, object]:
+        line = node.start_mark.line + 1
+        fields = records.Fields(
+            f"Invalid or duplicate key {{key!r}} at line {line}",
         )
-    end = 0
-    for index, gap in enumerate(run.experiment.dropouts):
-        if not end <= gap.start < gap.end <= run.duration:
-            raise ValueError(
-                f"run.experiment.dropouts[{index}] must follow earlier intervals within the run"
-            )
-        end = gap.end
-    for index, bend in enumerate(run.experiment.bends):
-        _positive(f"run.experiment.bends[{index}].width", bend.width)
+        return dict(fields(self.construct_pairs(node, deep=deep)).items())
+
+    def __call__(self) -> object:
         try:
-            geometry.cell(scene.grid, bend.probe)
-        except (IndexError, OverflowError) as error:
-            raise ValueError(
-                f"run.experiment.bends[{index}].probe must be inside the grid"
-            ) from error
+            return self.get_single_data()
+        except (LookupError, OverflowError) as error:
+            message = "Invalid YAML scalar"
+            raise ValueError(message) from error
+        finally:
+            self.dispose()
 
 
-def _read(path):
-    loader = yaml.SafeLoader(Path(path).read_text(encoding="utf-8"))
-    try:
-        loader.yaml_constructors = {
-            tag: constructor
-            for tag, constructor in loader.yaml_constructors.items()
-            if not tag
-            or tag.split(":")[-1] in ("seq", "str", "int", "float", "bool", "null")
-        }
-        loader.yaml_constructors["tag:yaml.org,2002:map"] = _mapping
-        return loader.get_single_data()
-    except (LookupError, OverflowError) as error:
-        raise ValueError("Invalid YAML scalar") from error
-    finally:
-        loader.dispose()
+_Document.add_constructor("tag:yaml.org,2002:map", _Document.construct_mapping)
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class _Default:
+    """Supply one absent field only when its containing object exists."""
+
+    _path: tuple[str, ...]
+    _build: Callable[[], object]
+
+    def __call__(self, data: object) -> None:
+        for name in self._path[:-1]:
+            match data:
+                case {} if name in data:
+                    data = data[name]
+                case _:
+                    return
+        match data:
+            case dict():
+                data.setdefault(self._path[-1], self._build())
+
+
+_defaults = (
+    _Default(("run", "experiment"), dict),
+    _Default(("run", "experiment", "bends"), list),
+    _Default(("run", "experiment", "dropouts"), list),
+    _Default(("scene", "target", "radius"), int),
+    _Default(("camera", "detection", "latency"), int),
+    _Default(("camera", "depth", "latency"), int),
+)
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class _Positive:
+    """Check all positive dimensions or limits of one named object."""
+
+    _path: str
+
+    def __call__(self, **values: float) -> None:
+        for field, value in values.items():
+            if value <= 0:
+                message = f"{self._path}.{field} must be positive"
+                raise ValueError(message)
+
+
+class _Checks(Protocol):
+    """Independent constraints on a resolved scenario."""
+
+    def scene(self) -> None: ...
+    def target(self) -> None: ...
+    def optics(self) -> None: ...
+    def experiment(self) -> None: ...
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class _Validation(_Checks):
+    """Validate settings before starting the simulation."""
+
+    _scenario: Scenario
+
+    def __call__(self) -> None:
+        try:
+            clock.reset(self._scenario.run, self._scenario.camera)
+        except ValueError as error:
+            if str(error).startswith("run."):
+                raise
+            message = f"camera.{error}"
+            raise ValueError(message) from error
+        self.scene()
+        self.optics()
+        self.experiment()
+
+    @override
+    def scene(self) -> None:
+        scene = self._scenario.scene
+        grid = scene.grid
+        _Positive("scene.grid")(
+            width=grid.width,
+            height=grid.height,
+            resolution=grid.resolution,
+        )
+        for index, wall in enumerate(scene.walls):
+            if wall.start == wall.end:
+                message = f"scene.walls[{index}] must have distinct endpoints"
+                raise ValueError(message)
+        _Positive("scene.robot")(radius=scene.robot.radius)
+        _Positive("scene.robot.linear")(**asdict(scene.robot.linear))
+        _Positive("scene.robot.angular")(**asdict(scene.robot.angular))
+        self.target()
+
+    @override
+    def target(self) -> None:
+        target = self._scenario.scene.target
+        if target.radius < 0:
+            message = "scene.target.radius must be nonnegative"
+            raise ValueError(message)
+        if not target.marker.id.strip():
+            message = "scene.target.marker.id cannot be blank"
+            raise ValueError(message)
+        _Script(self._scenario.run)(target.script)
+
+    @override
+    def optics(self) -> None:
+        target = self._scenario.scene.target
+        optics = self._scenario.camera.optics
+        for path, fov in (
+            ("scene.target.marker", target.marker.fov),
+            ("camera.optics", optics.fov),
+        ):
+            if not 0 < fov <= tau:
+                message = f"{path}.fov must be in (0, 2π] radians"
+                raise ValueError(message)
+        _Positive("camera.optics")(rays=optics.rays)
+        if not 0 <= optics.minimum < optics.maximum:
+            message = (
+                "camera.optics.minimum must be nonnegative "
+                "and below camera.optics.maximum"
+            )
+            raise ValueError(message)
+
+    @override
+    def experiment(self) -> None:
+        run = self._scenario.run
+        end = 0.0
+        for index, gap in enumerate(run.experiment.dropouts):
+            if not end <= gap.start < gap.end <= run.duration:
+                message = (
+                    f"run.experiment.dropouts[{index}] must follow earlier "
+                    "intervals within the run"
+                )
+                raise ValueError(message)
+            end = gap.end
+        _Probes(self._scenario.scene.grid)(run.experiment.bends)
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class _Script:
+    """Enforce strict command ordering on the simulation tick grid."""
+
+    _run: Run
+
+    def __call__(self, script: tuple[Instruction, ...]) -> None:
+        step = Fraction(str(self._run.step))
+        previous = -1.0
+        for index, instruction in enumerate(script):
+            time = instruction.time
+            if (
+                not previous < time < self._run.duration
+                or time < 0
+                or Fraction(str(time)) % step
+            ):
+                message = (
+                    f"scene.target.script[{index}].time must increase "
+                    "on ticks before run.duration"
+                )
+                raise ValueError(message)
+            previous = time
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class _Probes:
+    """Keep all directed gate probes inside the known grid bounds."""
+
+    _grid: Grid
+
+    def __call__(self, bends: tuple[Bend, ...]) -> None:
+        for index, bend in enumerate(bends):
+            path = f"run.experiment.bends[{index}]"
+            _Positive(path)(width=bend.width)
+            try:
+                geometry.cell(self._grid, bend.probe)
+            except (IndexError, OverflowError) as error:
+                message = f"{path}.probe must be inside the grid"
+                raise ValueError(message) from error
 
 
 def load(path: str | Path) -> Scenario:
     """Load a single YAML file without advancing the simulation."""
     try:
-        data = _read(path)
-        _defaults(data)
+        data = _Document(Path(path).read_text(encoding="utf-8"))()
+        for default in _defaults:
+            default(data)
         scenario = records.scenario(data)
-        _validate(scenario)
-        return scenario
+        _Validation(scenario)()
     except (yaml.YAMLError, ValueError, RecursionError) as error:
-        raise ValueError(f"{path}: {error}") from error
+        message = f"{path}: {error}"
+        raise ValueError(message) from error
+    return scenario
 
 
 def dump(path: str | Path, scenario: Scenario) -> None:
