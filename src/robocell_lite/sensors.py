@@ -18,6 +18,11 @@ def _tolerance(pose: c.Pose, distance: float) -> float:
     return 8 * ulp(max(abs(pose.x), abs(pose.y), distance))
 
 
+def _outside(angle: float, aperture: float) -> bool:
+    """Account for precision lost before reducing accumulated turns."""
+    return abs(remainder(angle, tau)) > aperture / 2 + 8 * ulp(max(pi, abs(angle)))
+
+
 def _visibility(scenario: c.Scenario, pose: c.Pose, target: c.Pose):
     optics = scenario.camera.optics
     marker = scenario.scene.target.marker
@@ -27,10 +32,10 @@ def _visibility(scenario: c.Scenario, pose: c.Pose, target: c.Pose):
     if not optics.minimum - tolerance <= distance <= optics.maximum + tolerance:
         return "range"
     angle = atan2(y, x)
-    if abs(remainder(angle - pose.yaw, tau)) > optics.fov / 2 + 8 * ulp(pi):
+    if _outside(angle - pose.yaw, optics.fov):
         return "fov"
     facing = angle + pi - target.yaw - marker.yaw
-    if abs(remainder(facing, tau)) > marker.fov / 2 + 8 * ulp(pi):
+    if _outside(facing, marker.fov):
         return "facing"
     if cast(pose, angle, distance, scenario.scene.walls) != inf:
         return "occluded"

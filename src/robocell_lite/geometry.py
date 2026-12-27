@@ -81,6 +81,7 @@ def cast(
     c, s = cos(angle), sin(angle)
     dx, dy = 2 * ulp(origin.x), 2 * ulp(origin.y)
     lateral = abs(s) * dx + abs(c) * dy
+    limit = maximum + 8 * ulp(maximum) + abs(c) * dx + abs(s) * dy
     nearest = inf
     for wall in walls:
         x, y = wall.start.x - origin.x, wall.start.y - origin.y
@@ -107,6 +108,6 @@ def cast(
             if max(start, end) < 0:
                 continue
             hit = max(0.0, min(start, end))
-        if 0 <= hit <= maximum + 8 * ulp(maximum):
+        if 0 <= hit <= limit:
             nearest = min(nearest, hit, maximum)
     return nearest

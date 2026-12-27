@@ -172,3 +172,11 @@ def test_translating_the_world_preserves_hits_near_a_wall(
     assert hit == pytest.approx(expected, rel=0.01, abs=0), (
         "Translation changed the hit"
     )
+
+
+@pytest.mark.parametrize("x,expected", [(10.4, 0.3), (10.4 + 1e-10, inf)])
+def test_translating_the_range_boundary_preserves_the_cutoff(x, expected):
+    wall = Wall(Point(x, -1), Point(x, 1))
+    assert cast(Point(10.1, 0), 0, 0.3, (wall,)) == expected, (
+        "The translated range limit shifted"
+    )

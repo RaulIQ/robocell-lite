@@ -13,7 +13,9 @@ def wall(x):
     return c.Wall(c.Point(x, -1), c.Point(x, 1))
 
 
-def samples(target, *, walls=(), mount=(0, 0, 0), robot=(0, 0, 0), rays=1, gaps=()):
+def samples(
+    target, *, walls=(), mount=(0, 0, 0), robot=(0, 0, 0), rays=1, gaps=(), maximum=4
+):
     limits = c.Limits(1.7, 2, 3)
     origin = c.Pose(-3, -4, 1)
     scene = c.Scene(
@@ -24,7 +26,7 @@ def samples(target, *, walls=(), mount=(0, 0, 0), robot=(0, 0, 0), rays=1, gaps=
     )
     camera = c.Camera(
         c.Pose(*mount),
-        c.Optics(pi / 2, 0.2, 4, rays),
+        c.Optics(pi / 2, 0.2, maximum, rays),
         c.Schedule(5, 0.13),
         c.Schedule(2.5, 0),
     )
@@ -143,3 +145,26 @@ def test_translating_the_near_limit_preserves_inclusive_returns():
         "hit",
         (c.Ray(0, 0.2, "hit"),),
     ), "Translated minimum-range evidence disappeared"
+
+
+def test_translated_maximum_range_is_a_depth_hit():
+    scan = samples(
+        c.Pose(10.3, 0, 0), mount=(10.1, 0, 0), walls=(wall(10.4),), maximum=0.3
+    )[0][1]
+    assert scan.sample.rays == (c.Ray(0, 0.3, "hit"),), (
+        "A translated wall vanished at maximum range"
+    )
+
+
+@pytest.mark.parametrize(
+    "camera, marker, reason",
+    [
+        (11 * tau, 0, "visible"),
+        (0, 7 * tau, "visible"),
+        (11 * tau - 1e-10, 0, "fov"),
+        (0, 7 * tau - 1e-10, "facing"),
+    ],
+)
+def test_full_turns_preserve_the_aperture_boundaries(camera, marker, reason):
+    frame = samples(c.Pose(1, 1, marker), robot=(0, 0, camera))[0][0]
+    assert frame.reason == reason, "Full turns moved an aperture edge"
