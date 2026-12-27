@@ -27,6 +27,12 @@ def text(value):
     raise ValueError("expected a string")
 
 
+def flag(value):
+    if value is True or value is False:
+        return value
+    raise ValueError("expected a boolean")
+
+
 def version(value):
     if integer(value) != 1:
         raise ValueError(f"unsupported version {value}")
@@ -72,6 +78,24 @@ def record(build, **schema):
 point = record(c.Point, x=number, y=number)
 pose = record(c.Pose, x=number, y=number, yaw=number)
 command = record(c.Command, linear=number, angular=number)
+_prediction = record(
+    c.Prediction,
+    path=many(point),
+    forecasts=many(record(c.Forecast, time=number, position=point)),
+    validated=flag,
+    exhausted=flag,
+)
+
+
+def _predictions(values):
+    matches = many(_prediction)(values)
+    if len(matches) > 1:
+        raise ValueError("expected at most one active prediction")
+    return matches
+
+
+diagnostics = record(c.Diagnostics, mode=text, id=text, predictions=_predictions)
+action = record(c.Action, command=command, diagnostics=diagnostics)
 _limits = record(c.Limits, speed=number, acceleration=number, braking=number)
 _schedule = record(c.Schedule, rate=number, latency=number)
 _experiment = record(

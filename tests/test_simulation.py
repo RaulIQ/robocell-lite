@@ -191,3 +191,36 @@ def test_exported_loss_metrics_match_offline_scoring(tmp_path):
     ) == (472, {"speed": 0.5}, revisions, report, 1), (
         "Trace export lost provenance or episode evidence"
     )
+
+
+@pytest.mark.parametrize(
+    "diagnostics",
+    [
+        c.Diagnostics(
+            "Predict",
+            "blue",
+            (c.Prediction((c.Point(0, 0), c.Point(nan, 1)), (), True, False),),
+        ),
+        c.Diagnostics(
+            "Predict",
+            "blue",
+            (c.Prediction((), (c.Forecast(inf, c.Point(0, 0)),), True, False),),
+        ),
+        c.Diagnostics("Predict", "blue", (c.Prediction((), (), True, False),) * 2),
+        c.Diagnostics("Predict", "blue", ("bad",)),
+        c.Diagnostics("Predict", 42),
+    ],
+)
+def test_invalid_diagnostics_cannot_corrupt_evidence_or_consume_time(
+    diagnostics, tmp_path
+):
+    simulation = Simulation(corner())
+    simulation.reset(304)
+    before = simulation.trace({"name": "external"})
+    with pytest.raises(ValueError):
+        simulation.step(c.Action(c.Command(1, 0), diagnostics))
+    path = tmp_path / "trace.json"
+    trace.write(path, simulation.trace(before.controller))
+    assert (trace.read(path), simulation.step(c.Command(0, 0)).time) == (before, 0.1), (
+        "A rejected decision altered the trial"
+    )

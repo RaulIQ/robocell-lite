@@ -1,7 +1,7 @@
 """Headless trials driven by commands at virtual tick boundaries."""
 
 from collections.abc import Generator
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from typing import final
 
 from . import clock, collision, mapping, metrics, motion, records, sensors
@@ -110,11 +110,11 @@ class Simulation:
         if self.finished:
             raise RuntimeError("Cannot step a finished simulation")
         match decision:
-            case c.Command(linear, angular) | c.Action(
-                c.Command(linear, angular), c.Diagnostics()
-            ):
+            case c.Command(linear, angular):
                 records.number(linear)
                 records.number(angular)
+            case c.Action(c.Command(), c.Diagnostics()):
+                decision = records.action(asdict(decision))
             case _:
                 raise ValueError(
                     "Expected a velocity command or action with diagnostics"

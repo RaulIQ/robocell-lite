@@ -8,6 +8,8 @@ from typing import final
 from . import contracts as c
 from .records import (
     command,
+    diagnostics,
+    flag,
     integer,
     many,
     number,
@@ -40,12 +42,6 @@ class Trace:
     revisions: Revisions = Revisions()
 
 
-def _flag(value):
-    if value is True or value is False:
-        return value
-    raise ValueError("expected a boolean")
-
-
 def _choice(*choices):
     def decode(value):
         if value not in choices:
@@ -67,32 +63,23 @@ _ray = record(
 )
 _scan = record(c.Scan, stamp=_stamp, rays=many(_ray))
 _samples = record(c.Samples, frames=many(_frame), scans=many(_scan))
-_prediction = record(
-    c.Prediction,
-    path=many(point),
-    forecasts=many(record(c.Forecast, time=number, position=point)),
-    validated=_flag,
-    exhausted=_flag,
-)
 _payloads = {
     "world": record(c.World, robot=pose, target=pose, velocity=command),
     "frame": record(
         c.Capture,
         sample=_frame,
         reason=_choice("visible", "range", "fov", "facing", "occluded"),
-        dropout=_flag,
+        dropout=flag,
     ),
-    "scan": record(c.Capture, sample=_scan, reason=_choice("depth"), dropout=_flag),
+    "scan": record(c.Capture, sample=_scan, reason=_choice("depth"), dropout=flag),
     "command": command,
-    "diagnostics": record(
-        c.Diagnostics, mode=text, id=text, predictions=many(_prediction)
-    ),
+    "diagnostics": diagnostics,
     "contact": record(
         c.Contact,
         body=_choice("wall", "target"),
         index=integer,
         pose=pose,
-        repeated=_flag,
+        repeated=flag,
     ),
 }
 _cells = {-1: "?", 0: ".", 100: "#"}
