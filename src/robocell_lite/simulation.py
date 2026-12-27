@@ -1,6 +1,6 @@
 """Headless trials driven by commands at virtual tick boundaries."""
 
-from collections.abc import Generator
+from collections.abc import Generator, Mapping
 from dataclasses import asdict, dataclass, replace
 from typing import Literal, Protocol, final, override
 
@@ -142,7 +142,7 @@ class _Trial(Protocol):
     def step(self, decision: _Decision) -> c.Observation: ...
     def trace(
         self,
-        controller: dict[str, object],
+        controller: Mapping[str, object],
         revisions: Revisions = _UNKNOWN,
     ) -> Trace: ...
     def metrics(self) -> metrics.Report: ...
@@ -215,11 +215,11 @@ class Simulation(_Trial):
     @override
     def trace(
         self,
-        controller: dict[str, object],
+        controller: Mapping[str, object],
         revisions: Revisions = _UNKNOWN,
     ) -> Trace:
         """Snapshot the resolved trial, including private events."""
-        return Trace(self._scenario, tuple(self._events), controller, revisions)
+        return Trace(self._scenario, tuple(self._events), dict(controller), revisions)
 
     @override
     def metrics(self) -> metrics.Report:
