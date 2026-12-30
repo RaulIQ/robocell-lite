@@ -7,6 +7,8 @@ from hashlib import sha256
 from pathlib import Path
 from typing import final
 
+import robocell_core
+import robocell_lite
 from robocell_lite import benchmark, scenario, trace
 
 from examples.predictive.evaluation import Row, recovery
@@ -20,7 +22,10 @@ from examples.predictive.trial import Trial
 
 _METHODS = ("cv", "predictive", "frozen", "passive", "wait", "advance")
 _ROOT = Path(__file__).resolve().parent
-_BASE = "b2cde328debde15a0ae8c8b2e03bba6cbd95005c"
+_PACKAGES = (
+    Path(robocell_core.__file__).parent,
+    Path(robocell_lite.__file__).parent,
+)
 
 
 @final
@@ -110,7 +115,18 @@ class _Inputs:
             hashes[name] = sha256(path.read_bytes()).hexdigest()
         manifest = json.dumps(hashes, indent=2)
         (self._root / "inputs.json").write_text(manifest, "utf-8")
-        return trace.Revisions(_BASE, sha256(manifest.encode()).hexdigest())
+        modules = {
+            path.relative_to(root.parent).as_posix(): sha256(
+                path.read_bytes()
+            ).hexdigest()
+            for root in _PACKAGES
+            for path in root.rglob("*.py")
+        }
+        simulator = json.dumps(modules, sort_keys=True)
+        return trace.Revisions(
+            sha256(simulator.encode()).hexdigest(),
+            sha256(manifest.encode()).hexdigest(),
+        )
 
 
 @final

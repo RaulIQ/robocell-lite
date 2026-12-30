@@ -4,6 +4,8 @@ from dataclasses import FrozenInstanceError, replace
 from typing import final
 
 import pytest
+from hamcrest import assert_that, equal_to
+from robocell_core import contracts as core
 
 from robocell_lite.contracts import (
     Capture,
@@ -107,3 +109,19 @@ def test_event_kind_cannot_change_the_recorded_schema() -> None:
         "command",
         {"linear": 0.13, "angular": -0.07},
     ), "Event dispatch did not preserve the v1 command fields"
+
+
+def test_a_core_policy_can_compare_a_lite_snapshot_without_conversion() -> None:
+    grid = core.Grid(core.Point(-1.3, 0.4), 2, 1, 0.25)
+    assert_that(
+        snapshot(),
+        equal_to(
+            core.Observation(
+                2.4,
+                core.Pose(-1.2, 0.5, 0.7),
+                core.Map(grid, (-1, 0)),
+                core.Samples(()),
+            )
+        ),
+        "Lite did not deliver the shared observation",
+    )

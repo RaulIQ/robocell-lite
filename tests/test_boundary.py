@@ -15,18 +15,27 @@ from hamcrest import assert_that, equal_to
 class Imports(ast.NodeVisitor):
     """Report imports that would pull the Gymnasium API into the core."""
 
+    _forbidden = frozenset(
+        {
+            "gymnasium",
+            "environment",
+            "robocell_bench",
+            "robocell_algorithms",
+            "robocell_sim",
+        }
+    )
     _report: Callable[[str], None]
 
     @override
     def visit_Import(self, node: ast.Import) -> None:
         for name in node.names:
-            if {"gymnasium", "environment"}.intersection(name.name.split(".")):
+            if self._forbidden.intersection(name.name.split(".")):
                 self._report(name.name)
 
     @override
     def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
         module = node.module or ""
-        if {"gymnasium", "environment"}.intersection(module.split(".")):
+        if self._forbidden.intersection(module.split(".")):
             self._report(module)
         for name in node.names:
             if name.name == "environment":
@@ -56,3 +65,18 @@ def test_the_core_cannot_import_the_external_interface() -> None:
         if path != root / "src/robocell_lite/environment.py":
             audit.visit(ast.parse(path.read_text("utf-8")))
     assert_that(forbidden, equal_to([]), "The core did not stay independent")
+
+
+def test_the_gym_adapter_uses_the_shared_recovery_task() -> None:
+    root = Path(__file__).resolve().parents[1]
+    adapter = (root / "src/robocell_lite/environment.py").read_text("utf-8")
+    imports = []
+    for node in ast.parse(adapter).body:
+        match node:
+            case ast.ImportFrom(module="robocell_bench.environment", names=names):
+                imports.extend(name.name for name in names)
+    assert_that(
+        imports,
+        equal_to(["Recovery"]),
+        "The Gym adapter did not import the shared Recovery task",
+    )

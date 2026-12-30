@@ -3,7 +3,8 @@
 from dataclasses import dataclass
 from typing import TypedDict, final
 
-from robocell_lite.model.grid import Grid
+from robocell_core.contracts import Grid
+
 from robocell_lite.model.robot import Robot
 from robocell_lite.model.target import Target
 from robocell_lite.model.wall import Wall

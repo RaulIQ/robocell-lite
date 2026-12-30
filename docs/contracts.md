@@ -2,8 +2,10 @@
 
 Use [Gymnasium](recovery.md) to run Python experiments. The following
 interfaces are implementation details for the batch CLI and evaluator.
-[Policy](../src/robocell_lite/contracts.py) describes an internal policy.
-Frozen values publish detached snapshots, for example
+The [Lite contract module](../src/robocell_lite/contracts.py) imports
+`Policy` and its values from `robocell_core.contracts`. New controllers
+can use that module directly. The scenario, world, captures and evaluator
+events remain private to Lite. Frozen values publish detached snapshots, for example
 `observation()["pose"]()["x"]`. The wire codec retains the original JSON
 and YAML field names. The [prediction example](../examples/prediction.py)
 shows how the evaluator records diagnostics.

@@ -5,7 +5,7 @@ The [example](../examples/prediction.py) runs four headless trials and draws a
 common-scale chart. It needs Python 3.12 or later and the Lite checkout.
 
 ```sh
-python -m pip install -e .
+python -m pip install -r requirements.txt -e .
 python examples/prediction.py runs/prediction
 cat runs/prediction/comparison.csv
 python -m robocell_lite.viewer runs/prediction/stop-velocity.json runs/stop.html --truth
