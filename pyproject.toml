@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "robocell-lite"
-version = "0.2.0"
+version = "0.2.1"
 description = "Headless 2D simulator for mobile robot experiments"
 readme = "README.md"
 requires-python = ">=3.12"

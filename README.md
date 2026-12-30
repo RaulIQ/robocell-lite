@@ -25,8 +25,8 @@ Only Core is required among RoboCell packages.
 
 The same client runs on RoboCell by changing the environment ID. Lite needs
 no ROS 2, Nav2, RTAB-Map, MuJoCo, Docker or display server. Gymnasium is the
-supported Python API for running experiments. The batch, prediction and
-replay tools also work with the base installation.
+default API for Recovery-v0. The headless trial adapter, batch, prediction
+and replay tools also work with the base installation.
 
 The first example asks how a robot can predict a moving target's trajectory
 and find it again after losing sight of it.
@@ -88,8 +88,42 @@ with gym.make("robocell_lite.environment:RoboCellLite-Recovery-v0") as env:
 Replace `pose.x` with `view["pose"][0]` and return a velocity array in m/s
 and rad/s. Use `view["frame"][0]` to distinguish no delivery (0), a sampled
 miss (1) and a fresh detection (2). The map keeps unknown cells at −1.
-Recovery-v0 uses a fixed scene. For configurable YAML scenarios, keep using
-the [batch commands](docs/batch.md).
+Recovery-v0 uses a fixed scene. For configurable YAML scenarios, use
+the [batch commands](docs/batch.md) or the headless trial adapter below.
+
+## Run a configured headless trial
+
+Lite 0.2.1 supports `robocell_lite.trial.opened(scenario)` for a configured
+Core policy loop. Load a version 1 scenario with `robocell_lite.scenario.load`
+and pass the result directly to `opened`. It checks spawn and target
+clearance before returning an independent trial. An invalid fixture raises
+`ValueError` before the first decision.
+
+```python
+from robocell_core.contracts import Command
+from robocell_lite.scenario import load
+from robocell_lite.trial import opened
+
+trial = opened(load("scenarios/bend.yaml"))
+view = trial.reset(seed=284)
+while not trial.finished():
+    view = trial.step(Command(0.0, 0.0))
+episodes, contacts, verdict = trial.metrics()
+```
+
+Reset starts a fresh episode at time zero. Each step applies a Core
+`Command` or `Action` for one virtual tick and returns a Core `Observation`.
+Pass only that observation to the policy. The final observation ends the
+trial. Stepping before reset or after completion raises `RuntimeError`.
+The evaluator can read the [score](docs/metrics.md) and save a private
+[recording](docs/trace.md) with `trial.trace(settings, revisions)`.
+Waiting in this bend produces a valid failed trial with no forecast.
+
+With RoboCell Bench installed, use `Trial(trial, 284, 65).run(policy)`
+from `robocell_bench.trial` on this fixture. Bench resets both participants
+and returns public replay evidence and the same evaluator score. A smaller
+decision budget raises `RuntimeError` before completion. Keep the scenario,
+trial, recording and score outside the policy.
 
 The old Python record constructors, public fields, `dataclasses.replace`
 keywords and `Simulation` loop are outside the supported interface.
