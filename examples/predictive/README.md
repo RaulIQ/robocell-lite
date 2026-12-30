@@ -46,8 +46,16 @@ static rectilinear walls and fixed sensors. It tests no real-world transfer.
 ## Audit the outputs
 
 * `inputs.json` hashes sources, protocol and each resolved YAML before
-  execution. The controller revision is the SHA-256 of that file. Simulator
-  revision is the unchanged Lite base. Resource measurements stay separate.
+  execution. The controller revision is the SHA-256 of that file. Resource
+  measurements stay separate.
+* To reproduce the simulator revision, hash each installed Python source
+  file under `robocell_core` and `robocell_lite` recursively with SHA-256.
+  Map each package-relative name including the package prefix and forward
+  slashes (for example `robocell_lite/motion.py`) to its lowercase hex digest.
+  The trace records the SHA-256 hex digest of
+  `json.dumps(mapping, sort_keys=True).encode("utf-8")`. This identifies
+  installed sources independently of their location. The base revision in
+  the frozen protocol refers to the historical experiment.
 * `scenes.csv` summarizes paired CV-stream forecasts for the +3 s primary
   comparison. `issues.csv` inside each scene gives every loss decision
   with a future truth sample. Use `eligible=True` and `horizon=3` on
