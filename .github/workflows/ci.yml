@@ -29,10 +29,12 @@ jobs:
       - run: ruff format --check .
       - run: python -m pytest
       - name: Check the optional Gymnasium interface from the wheel
+        env:
+          RECOVERY_ID: robocell_lite.environment:RoboCellLite-Recovery-v0
         run: |
           wheel=(dist/*.whl)
           python -m pip install -r requirements-gym.txt "${wheel[0]}[gym]"
-          python -m pytest tests/test_environment.py tests/test_boundary.py
+          python -m pytest tests/test_environment.py::TestRecovery tests/test_boundary.py
           cd "$RUNNER_TEMP"
           python -c 'from robocell_lite.environment import Recovery; from gymnasium.utils.env_checker import check_env; check_env(Recovery())'
   audit:

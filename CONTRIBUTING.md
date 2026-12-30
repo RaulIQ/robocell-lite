@@ -54,6 +54,7 @@ The Gymnasium entry point is the only file excluded. Check it separately.
 
 ```sh
 .venv/bin/python -m pip install -r requirements-gym.txt -e '.[gym]'
+export RECOVERY_ID=robocell_lite.environment:RoboCellLite-Recovery-v0
 .venv/bin/python -m pytest tests/test_boundary.py tests/test_environment.py
 adapter=src/robocell_lite/environment.py
 .venv-eo/bin/ruff check "$adapter"

@@ -21,6 +21,11 @@ Lite registers `Recovery()` as a zero-argument factory. It supplies
 The shared task consumes only measurements from the Core `Plant` port.
 The version 1 batch scorer remains separate and uses private evidence.
 
+Bench 0.1.1 or later provides the client and shared checks in
+`robocell_bench_checks`. Lite selects the default environment and tests its
+corner geometry and sensors locally. Use the pinned Gym requirements above
+for both the example and the contract suite.
+
 For RoboCell, use its development image with ROS 2 Jazzy and MuJoCo.
 From that checkout, build once and open a shell:
 

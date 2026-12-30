@@ -1,2 +1,2 @@
 -r requirements.txt
-robocell-bench[gym] @ git+https://github.com/robocell-org/robocell-bench@def94a22f44db08d0bbcd180ed7a234c8cd84c3d
+robocell-bench[gym] @ git+https://github.com/robocell-org/robocell-bench@aa73d2757715d542b5d658c2523899cdc500754f
