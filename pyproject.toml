@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "robocell-lite"
-version = "0.2.0"
+version = "0.2.1"
 description = "Headless 2D simulator for mobile robot experiments"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -12,7 +12,7 @@ dependencies = ["robocell-core>=0.1,<0.2", "PyYAML>=6,<7", "msgspec>=0.23,<1"]
 
 [project.optional-dependencies]
 dev = ["build==1.6.1", "PyHamcrest==2.1.0", "pytest==9.2.0", "ruff==0.17.8"]
-gym = ["robocell-bench[gym]>=0.1,<0.2"]
+gym = ["robocell-bench[gym]>=0.1.1,<0.2"]
 
 [dependency-groups]
 eo = ["numpy==2.5.5", "pytest-eo==0.7.0", "pytest==9.2.0", "types-PyYAML==6.0.12.20260906"]

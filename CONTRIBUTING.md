@@ -26,6 +26,15 @@ python -m build
 
 The tests run without a display or robotics middleware. CI installs the wheel from `dist/` and tests its import in a temporary directory outside the checkout. Save generated experiment output under `runs/` to keep it out of Git.
 
+## Check the optional trial integration
+
+In a separate development environment install the compatible RoboCell
+Bench and Algorithms wheels alongside Core and Lite. Run
+`python -m pytest -q tests/test_trial.py`. All six tests must run in this
+environment. Four optional cases compare Search and Predictive decisions,
+missing forecasts, replay, scores and decision limits on the bend fixture.
+They skip when Bench or Algorithms is absent.
+
 ## Audit the simulator package with pytest-eo
 
 Use a separate environment because pytest-eo pins Ruff 0.17.1 and the dev extra pins 0.17.8. The `--group` option requires pip 25.1 or later.
@@ -45,6 +54,7 @@ The Gymnasium entry point is the only file excluded. Check it separately.
 
 ```sh
 .venv/bin/python -m pip install -r requirements-gym.txt -e '.[gym]'
+export RECOVERY_ID=robocell_lite.environment:RoboCellLite-Recovery-v0
 .venv/bin/python -m pytest tests/test_boundary.py tests/test_environment.py
 adapter=src/robocell_lite/environment.py
 .venv-eo/bin/ruff check "$adapter"
