@@ -6,8 +6,9 @@ from math import atan, pi, radians, tan, tau
 from threading import Event
 from typing import Protocol, final, override
 
+from robocell_core.episode import Frame, Plant, Reading
+
 from robocell_lite import contracts as c
-from robocell_lite.episode import Frame, Plant, Reading
 from robocell_lite.simulation import Simulation
 
 _TURN = 3.2

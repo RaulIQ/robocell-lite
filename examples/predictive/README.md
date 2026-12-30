@@ -5,7 +5,7 @@ single command from the root with a new output directory. Only the base Lite
 dependencies are needed. The versions below reproduce the recorded run.
 
 ```sh
-python3 -m venv .venv && .venv/bin/python -m pip install . PyYAML==6.0.5 msgspec==0.23.0 && .venv/bin/python -m examples.predictive runs/replication holdout
+python3 -m venv .venv && .venv/bin/python -m pip install -r requirements.txt . PyYAML==6.0.5 msgspec==0.23.0 && .venv/bin/python -m examples.predictive runs/replication holdout
 ```
 
 Replace `holdout` with `dev`, `chain`, `three` or `four` and change the

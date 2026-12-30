@@ -7,9 +7,21 @@ headless target recovery experiment with a velocity controller.
 ```sh
 python3 -m venv .venv
 . .venv/bin/activate
-python -m pip install -e '.[gym]'
+python -m pip install -r requirements-gym.txt -e '.[gym]'
 python examples/recovery.py robocell_lite.environment:RoboCellLite-Recovery-v0
 ```
+
+The [base](requirements.txt) and [Gym](requirements-gym.txt) requirements
+select the tested Git revisions. Use Python 3.12 or later and Git. For a local
+wheel installation, install the matching Core and Bench wheels first and
+omit the requirements file.
+
+Lite implements the corner, dynamics and sensor delivery. RoboCell Core
+provides the shared observation, command and simulator contracts. The
+optional `gym` extra installs RoboCell Bench with Gymnasium. Bench handles
+action validation, spaces, rewards and episode termination. To use the
+headless simulator alone, run `python -m pip install -r requirements.txt .`.
+Only Core is required among RoboCell packages.
 
 The same client runs on RoboCell by changing the environment ID. Lite needs
 no ROS 2, Nav2, RTAB-Map, MuJoCo, Docker or display server. Gymnasium is the

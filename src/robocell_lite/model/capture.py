@@ -3,9 +3,7 @@
 from dataclasses import dataclass
 from typing import Literal, TypedDict, final, override
 
-from robocell_lite.model.frame import Frame
-from robocell_lite.model.scan import Scan
-from robocell_lite.model.tag import Tag
+from robocell_core.contracts import Frame, Scan, Tag
 
 
 @final

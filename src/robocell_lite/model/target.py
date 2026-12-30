@@ -3,9 +3,10 @@
 from dataclasses import dataclass
 from typing import TypedDict, final
 
+from robocell_core.contracts import Pose
+
 from robocell_lite.model.instruction import Instruction
 from robocell_lite.model.marker import Beacon as Marker
-from robocell_lite.model.pose import Pose
 
 
 @final

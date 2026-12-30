@@ -3,11 +3,10 @@
 from dataclasses import dataclass
 from typing import Literal, TypedDict, final
 
+from robocell_core.contracts import Command, Diagnostics, Observation
+
 from robocell_lite.model.capture import Capture
-from robocell_lite.model.command import Command
 from robocell_lite.model.contact import Contact
-from robocell_lite.model.diagnostics import Diagnostics
-from robocell_lite.model.observation import Observation
 from robocell_lite.model.world import World
 
 

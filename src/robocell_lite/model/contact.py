@@ -3,8 +3,7 @@
 from dataclasses import dataclass
 from typing import Literal, TypedDict, final, override
 
-from robocell_lite.model.pose import Pose
-from robocell_lite.model.tag import Tag
+from robocell_core.contracts import Pose, Tag
 
 
 @final

@@ -12,9 +12,14 @@ From the Lite checkout with Python 3.12 or later:
 ```sh
 python3 -m venv .venv
 . .venv/bin/activate
-python -m pip install -e '.[gym,dev]'
+python -m pip install -r requirements-gym.txt -e '.[gym,dev]'
 export RECOVERY_ID=robocell_lite.environment:RoboCellLite-Recovery-v0
 ```
+
+Lite registers `Recovery()` as a zero-argument factory. It supplies
+`robocell_lite.recovery.Bend` to `robocell_bench.environment.Recovery`.
+The shared task consumes only measurements from the Core `Plant` port.
+The version 1 batch scorer remains separate and uses private evidence.
 
 For RoboCell, use its development image with ROS 2 Jazzy and MuJoCo.
 From that checkout, build once and open a shell:

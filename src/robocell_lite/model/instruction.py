@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from typing import TypedDict, final
 
-from robocell_lite.model.command import Command
+from robocell_core.contracts import Command
 
 
 @final
